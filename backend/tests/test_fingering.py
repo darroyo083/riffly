@@ -1,0 +1,55 @@
+import pytest
+
+from backend.riffly.fingering import finger_notes, physically_playable
+from backend.riffly.music import Detection, FingeringSettings, tuning_for
+
+
+def event(pitch, start, end, **evidence):
+    return Detection(pitch=pitch, start=start, end=end, **evidence)
+
+
+def test_search_anticipates_notes_on_the_only_available_string():
+    settings = FingeringSettings(instrument="electric", tuning=tuning_for("guitar"))
+    events = [event(45, 0, 0.9), event(40, 0.1, 0.4)]
+    result = finger_notes(events, settings)
+    assert result.unplaced_notes == 0
+    assert [(n.string, n.fret, n.start, n.end) for n in result.notes] == [(5, 0, 0, 0.9), (6, 0, 0.1, 0.4)]
+
+
+@pytest.mark.parametrize("mode", ["auto", "beginner", "authentic", "solo", "rhythm"])
+def test_drop_d_preserves_chromatic_input_and_exact_timing(mode):
+    tuning = (64, 59, 55, 50, 45, 38)
+    settings = FingeringSettings(instrument="electric", tuning=tuning, mode=mode)
+    notes = [event(38, 0.12, 0.3), event(44, 0.31, 0.48), event(50, 0.51, 0.7),
+             event(58, 0.71, 0.79), event(61, 0.81, 0.99)]
+    result = finger_notes(notes, settings)
+    written = [(n.start, n.end, tuning[n.string - 1] + n.fret) for n in result.notes]
+    assert written == [(n.start, n.end, n.pitch) for n in notes]
+
+
+def test_sustained_low_bass_notes_are_not_truncated():
+    tuning = (43, 38, 33, 28, 23)
+    settings = FingeringSettings(instrument="bass", tuning=tuning)
+    events = [event(23, 0.1, 0.55), event(23, 0.2, 0.3)]
+    result = finger_notes(events, settings)
+    assert result.unplaced_notes == 1
+    assert (result.notes[0].start, result.notes[0].end) == (0.1, 0.55)
+    assert result.notes[0].string == 5
+
+
+def test_preserves_confirmed_legato_chain_without_inventing_techniques():
+    settings = FingeringSettings(instrument="electric", mode="solo", tuning=tuning_for("guitar"))
+    notes = [event(64, 0.05, 0.21, techniques=("hammer_on",)),
+             event(67, 0.21, 0.28, techniques=("pull_off",)),
+             event(64, 0.28, 0.4, techniques=("vibrato",)),
+             event(66, 0.5, 0.67)]
+    result = finger_notes(notes, settings)
+    assert result.unplaced_techniques == 0
+    assert [n.techniques for n in result.notes] == [("hammer_on",), ("pull_off",), ("vibrato",), ()]
+    assert len({note.string for note in result.notes[:3]}) == 1
+
+
+def test_physical_reach_and_barre():
+    assert physically_playable(((1, 1), (2, 1), (3, 2), (4, 3), (5, 3), (6, 1)), "electric")
+    assert not physically_playable(((1, 1), (2, 15)), "electric")
+    assert not physically_playable(((1, 2), (1, 3)), "electric")

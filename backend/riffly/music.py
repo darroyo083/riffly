@@ -5,6 +5,9 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 Track = Literal["guitar", "lead", "rhythm", "bass"]
+Mode = Literal["auto", "beginner", "authentic", "solo", "rhythm"]
+Instrument = Literal["electric", "acoustic", "bass"]
+Technique = Literal["slide", "legato_slide", "vibrato", "hammer_on", "pull_off", "palm_mute"]
 TUNINGS = {"guitar": (64, 59, 55, 50, 45, 40), "bass": (43, 38, 33, 28)}
 
 
@@ -12,13 +15,34 @@ def tuning_for(track: Track) -> tuple[int, ...]:
     return TUNINGS["bass" if track == "bass" else "guitar"]
 
 
-class Note(BaseModel):
+class FingeringSettings(BaseModel):
+    mode: Mode = "auto"
+    instrument: Instrument
+    tuning: tuple[int, ...]
+
+    @model_validator(mode="after")
+    def playable_tuning(self):
+        size = len(self.tuning)
+        bass = self.instrument == "bass"
+        if (bass and not 4 <= size <= 6) or (not bass and size != 6):
+            raise ValueError("La afinación no coincide con el número de cuerdas del instrumento.")
+        if any(not (16 if bass else 24) <= pitch <= 76 for pitch in self.tuning):
+            raise ValueError("Hay notas al aire fuera del registro permitido.")
+        return self
+
+
+def default_fingering(track: Track) -> FingeringSettings:
+    instrument = "bass" if track == "bass" else "electric"
+    mode = {"lead": "solo", "rhythm": "rhythm"}.get(track, "auto")
+    return FingeringSettings(mode=mode, instrument=instrument, tuning=tuning_for(track))
+
+
+class EventTiming(BaseModel):
     start: float = Field(ge=0, le=600)
     end: float = Field(gt=0, le=600)
-    string: int = Field(ge=1, le=6)
-    fret: int = Field(ge=0, le=24)
     bend: int = Field(default=0, ge=0, le=4, description="Peak bend in semitones")
     confidence: float = Field(default=1, ge=0, le=1)
+    techniques: tuple[Technique, ...] = ()
 
     @model_validator(mode="after")
     def positive_duration(self):
@@ -27,17 +51,21 @@ class Note(BaseModel):
         return self
 
 
+class Note(EventTiming):
+    string: int = Field(ge=1, le=6)
+    fret: int = Field(ge=0, le=24)
+
+
 class Score(BaseModel):
     bpm: int = Field(ge=40, le=240)
     notes: list[Note] = Field(max_length=18000)
+    fingering: FingeringSettings | None = None
+    unplaced_notes: int = Field(default=0, ge=0)
+    unplaced_techniques: int = Field(default=0, ge=0)
 
 
-class Detection(BaseModel):
-    start: float
-    end: float
-    pitch: int
-    confidence: float
-    bend: int = 0
+class Detection(EventTiming):
+    pitch: int = Field(ge=0, le=127)
 
 
 def allocate_frets(events: list[Detection], tuning: tuple[int, ...]) -> list[Note]:
