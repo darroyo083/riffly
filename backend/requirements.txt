@@ -5,3 +5,4 @@ httpx==0.28.1
 numpy==2.2.6
 soundfile==0.13.1
 pretty-midi==0.2.11
+yt-dlp[default]==2026.12.6

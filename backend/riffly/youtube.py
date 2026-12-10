@@ -1,23 +1,22 @@
-"""Use YouTube for metadata and an independently licensed copy for audio."""
-import hashlib
+"""Extract a single YouTube audio stream and prepare it for the shared pipeline."""
 import json
 import math
-import os
 import re
-import shutil
 import subprocess
-from dataclasses import dataclass
+import sys
+import time
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
-
-import httpx
+from tempfile import TemporaryDirectory, TemporaryFile
+from urllib.parse import parse_qs, urlsplit
 
 from .pipeline import MAX_SECONDS, ffmpeg
 
 MAX_IMPORT_BYTES = 100 * 1024 * 1024
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
+AUDIO_FORMAT = "bestaudio[protocol=https][ext~='^(webm|m4a)$']"
+MANUAL = "Puedes subir el audio manualmente."
 
 
 class ImportError(Exception):
@@ -56,58 +55,6 @@ def watch_url(identifier: str) -> str:
     return f"https://www.youtube.com/watch?v={identifier}"
 
 
-def parse_iso_duration(value: str) -> float | None:
-    match = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?", value)
-    if match is None:
-        return None
-    days, hours, minutes, seconds = (float(part or 0) for part in match.groups())
-    return days * 86400 + hours * 3600 + minutes * 60 + seconds or None
-
-
-@lru_cache(maxsize=32)
-def file_hash(path: Path, size: int, modified: int) -> str:
-    if not 0 < size <= MAX_IMPORT_BYTES:
-        raise ImportError("La copia autorizada supera el límite de 100 MB.", 413)
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
-
-@dataclass(frozen=True)
-class AuthorizedAudio:
-    duration: float
-    credit: str
-    license_url: str
-    file: Path | None = None
-    author_url: str | None = None
-    sha256: str | None = None
-
-    @property
-    def name(self) -> str:
-        filename = self.file or Path(unquote(urlsplit(self.author_url or "").path))
-        return f"{filename.stem[:220] or 'Audio autorizado'}.wav"
-
-    def input_extension(self, first: float, last: float) -> str:
-        if first == 0 and last == round(self.duration, 3) and self.audio_format == "mp3":
-            return ".mp3"
-        return ".wav"
-
-    @property
-    def audio_format(self) -> str:
-        return self.file.suffix[1:].lower() if self.file else "mp3"
-
-    @property
-    def identity(self) -> str:
-        if self.file is not None:
-            try:
-                status = self.file.stat()
-                return file_hash(self.file, status.st_size, status.st_mtime_ns)
-            except OSError as error:
-                raise ImportError("La copia autorizada no está disponible.", 404) from error
-        if self.sha256 is None:
-            raise ImportError("La fuente autorizada carece de una huella verificada.")
-        return self.sha256
-
-
 def segment(duration: float, start: float | None, end: float | None) -> tuple[float, float]:
     first = 0.0 if start is None else start
     last = duration if end is None else end
@@ -121,118 +68,119 @@ def segment(duration: float, start: float | None, end: float | None) -> tuple[fl
     return first, last
 
 
-class YouTube:
-    def __init__(self, catalog=None, api_key="", transport=None):
-        self.catalog: dict[str, AuthorizedAudio] = catalog or {}
-        self.api_key = api_key
-        self.transport = transport
+def downloader_error(detail: str) -> ImportError:
+    detail = detail.lower()
+    if any(fragment in detail for fragment in ("sign in", "not a bot", "login", "age-restricted", "members-only",
+                                                "your country", "private video", "geo restriction", "http error 403", "http error 429", "drm")):
+        return ImportError(f"YouTube restringe el acceso al vídeo desde este servidor. {MANUAL}", 403)
+    if any(fragment in detail for fragment in ("video unavailable", "video is unavailable", "has been removed", "does not exist")):
+        return ImportError(f"El vídeo de YouTube no está disponible. {MANUAL}", 404)
+    if any(fragment in detail for fragment in ("requested format", "no video formats", "no formats")):
+        return ImportError(f"YouTube no ofrece una pista de audio accesible para este vídeo. {MANUAL}")
+    return ImportError(f"No se pudo consultar YouTube en este momento. {MANUAL}", 503)
 
-    @classmethod
-    def from_env(cls):
-        from .youtube_catalog import BUILTIN_AUDIO
-        catalog = dict(BUILTIN_AUDIO)
-        if configured := os.getenv("RIFFLY_YOUTUBE_CATALOG"):
-            path = Path(configured).resolve()
-            entries = json.loads(path.read_text(encoding="utf-8"))
-            for identifier, entry in entries.items():
-                file = (path.parent / entry["file"]).resolve()
-                duration = float(entry["duration"])
-                credit = str(entry["credit"]).strip()
-                license_url = str(entry["license_url"])
-                if (not VIDEO_ID.fullmatch(identifier) or not file.is_relative_to(path.parent)
-                        or file.suffix.lower() not in {".mp3", ".wav"} or not math.isfinite(duration) or duration < 0.25
-                        or not credit or urlsplit(license_url).scheme != "https"):
-                    raise ValueError(f"Entrada no válida en el catálogo autorizado: {identifier}")
-                catalog[identifier] = AuthorizedAudio(duration, credit, license_url, file=file)
-        return cls(catalog, os.getenv("RIFFLY_YOUTUBE_API_KEY", ""))
+
+def checked_media_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        if (parsed.scheme == "https" and host.endswith(".googlevideo.com") and parsed.port in (None, 443)
+                and parsed.username is None and parsed.password is None and not parsed.fragment and "\\" not in url):
+            return url
+    except (ValueError, TypeError):
+        pass
+    raise ImportError(f"YouTube no proporcionó un servidor de audio compatible. {MANUAL}")
+
+
+class YouTube:
+    @lru_cache(maxsize=24)
+    def _extract(self, identifier: str, _time_bucket: int) -> dict:
+        command = self.command(identifier, "--dump-single-json", "--skip-download")
+        try:
+            result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=40)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise downloader_error("") from error
+        if result.returncode:
+            raise downloader_error(result.stderr)
+        try:
+            info = json.loads(result.stdout)
+            if info.get("id") != identifier or info.get("_type", "video") != "video":
+                raise ValueError("unexpected video")
+            if info.get("live_status") in {"is_live", "is_upcoming", "post_live"}:
+                raise ImportError(f"La importación requiere un vídeo con duración definida. {MANUAL}")
+            if info.get("availability") in {"private", "premium_only", "subscriber_only", "needs_auth"}:
+                raise downloader_error("sign in")
+            duration = float(info["duration"])
+            if not math.isfinite(duration) or duration < 0.25 or info["ext"] not in {"m4a", "webm"}:
+                raise ValueError("unexpected audio format or duration")
+            checked_media_url(info["url"])
+            return {"title": info.get("title"), "duration": duration}
+        except (KeyError, ValueError, TypeError, AttributeError) as error:
+            raise downloader_error("no formats") from error
+
+    def extract(self, identifier: str) -> dict:
+        return self._extract(identifier, int(time.monotonic() // 90))
 
     def resolve(self, identifier: str) -> dict:
-        source = self.catalog.get(identifier)
-        duration = None
-        try:
-            with httpx.Client(timeout=12, follow_redirects=False, transport=self.transport) as client:
-                if self.api_key:
-                    response = client.get("https://www.googleapis.com/youtube/v3/videos",
-                                          params={"id": identifier, "part": "snippet,contentDetails,status",
-                                                  "key": self.api_key})
-                    if response.is_success:
-                        videos = response.json().get("items", [])
-                        if not videos or videos[0]["status"]["privacyStatus"] == "private":
-                            raise ImportError("El vídeo es privado o no está disponible.", 404)
-                        item = videos[0]
-                        if item["contentDetails"].get("contentRating", {}).get("ytRating") == "ytAgeRestricted":
-                            raise ImportError("El vídeo tiene restricciones de acceso.", 404)
-                        if item["snippet"].get("liveBroadcastContent") in ("live", "upcoming"):
-                            raise ImportError("La importación requiere un vídeo ya publicado.")
-                        duration = parse_iso_duration(item["contentDetails"].get("duration", ""))
-                        title = item["snippet"]["title"]
-                    else:
-                        title = self.oembed(client, identifier)
-                else:
-                    title = self.oembed(client, identifier)
-        except (httpx.HTTPError, KeyError, ValueError, TypeError) as error:
-            raise ImportError("No se pudieron consultar los metadatos de YouTube. Puedes subir el audio.", 503) from error
-        return {
-            "video_id": identifier, "title": title[:220], "thumbnail": f"https://i.ytimg.com/vi/{identifier}/hqdefault.jpg",
-            "duration": duration or (source.duration if source else None),
-            "duration_source": "video" if duration else ("audio" if source else None),
-            "audio_duration": source.duration if source else None, "importable": source is not None,
-            "credit": source.credit if source else None, "license_url": source.license_url if source else None,
-        }
+        info = self.extract(identifier)
+        return {"video_id": identifier, "title": str(info.get("title") or "Vídeo de YouTube")[:220],
+                "thumbnail": f"https://i.ytimg.com/vi/{identifier}/hqdefault.jpg", "duration": float(info["duration"])}
 
     @staticmethod
-    def oembed(client: httpx.Client, identifier: str) -> str:
-        response = client.get("https://www.youtube.com/oembed", params={"url": watch_url(identifier), "format": "json"})
-        if response.status_code in {400, 401, 403, 404, 410, 451}:
-            raise ImportError("El vídeo no está disponible o tiene restricciones de acceso.", 404)
-        response.raise_for_status()
-        return response.json()["title"]
-
-    def source_for(self, identifier: str) -> AuthorizedAudio:
-        if source := self.catalog.get(identifier):
-            return source
-        raise ImportError("Este vídeo no tiene una copia autorizada en Riffly. Puedes subir el audio.", 404)
+    def command(identifier: str, *options: str) -> list[str]:
+        if not VIDEO_ID.fullmatch(identifier):
+            raise ImportError("Identificador de vídeo inválido.")
+        return [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
+                "--js-runtimes", "node", "--use-extractors", "Youtube", "--no-playlist", "--no-progress",
+                "--socket-timeout", "10", "--extractor-retries", "1", "-f", AUDIO_FORMAT,
+                *options, "--", watch_url(identifier)]
 
     def prepare(self, origin: dict, destination: Path) -> None:
-        source = self.source_for(origin["video_id"])
-        if source.identity != origin["asset"]:
-            raise ImportError("La copia autorizada cambió desde que se creó el trabajo. Vuelve a solicitarlo.")
-        first, last = segment(source.duration, origin["start"], origin["end"])
-        temporary = destination.with_name(".authorized-original")
+        info = self.extract(origin["video_id"])
+        first, last = segment(float(info["duration"]), origin["start"], origin["end"])
         try:
-            file = source.file
-            if file is None:
-                self.download(source, temporary)
-                file = temporary
-            if destination.suffix == ".mp3":
-                shutil.copyfile(file, destination)
-                return
-            result = subprocess.run(
-                [ffmpeg(), "-nostdin", "-v", "error", "-threads", "1", "-protocol_whitelist", "file,pipe",
-                 "-ss", str(first), "-f", source.audio_format, "-i", str(file), "-t", str(last - first), "-map", "0:a:0", "-vn",
-                 "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", "-y", str(destination)],
-                capture_output=True, timeout=90,
-            )
-            if result.returncode:
-                raise ImportError("FFmpeg no pudo preparar el fragmento de la copia autorizada.")
-        except (httpx.HTTPError, OSError, subprocess.TimeoutExpired) as error:
-            raise ImportError("No se pudo obtener o recortar la copia autorizada.") from error
-        finally:
-            temporary.unlink(missing_ok=True)
+            with TemporaryDirectory(prefix="riffly-youtube-") as temporary:
+                source = self.download(origin["video_id"], Path(temporary))
+                codec = ["-c:a", "pcm_s16le"] if destination.suffix == ".wav" else ["-c:a", "libmp3lame", "-q:a", "2"]
+                process = subprocess.run(
+                    [ffmpeg(), "-nostdin", "-v", "error", "-threads", "1", "-protocol_whitelist", "file,pipe",
+                     "-ss", str(first), "-f", "mov" if source.suffix == ".m4a" else "matroska", "-i", str(source),
+                     "-t", str(last - first), "-map", "0:a:0", "-vn", "-ar", "44100", "-ac", "2", *codec,
+                     "-y", str(destination)], capture_output=True, timeout=90,
+                )
+                if process.returncode:
+                    raise ImportError(f"FFmpeg no pudo preparar el audio del vídeo. {MANUAL}")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ImportError(f"No se pudo preparar el audio del vídeo. {MANUAL}", 503) from error
 
-    def download(self, source: AuthorizedAudio, destination: Path) -> None:
-        # Remote URLs come exclusively from the built-in catalog. No redirect is followed.
-        with httpx.Client(timeout=35, follow_redirects=False, transport=self.transport) as client:
-            with client.stream("GET", source.author_url) as response:
-                response.raise_for_status()
-                digest = hashlib.sha256()
-                total = 0
-                with destination.open("wb") as file:
-                    for chunk in response.iter_bytes(chunk_size=65536):
-                        total += len(chunk)
-                        if total > MAX_IMPORT_BYTES:
-                            raise ImportError("La copia autorizada supera el límite de 100 MB.", 413)
-                        digest.update(chunk)
-                        file.write(chunk)
-                if digest.hexdigest() != source.sha256:
-                    raise ImportError("La copia del autor cambió y requiere volver a verificar su edición.")
+    def download(self, identifier: str, directory: Path) -> Path:
+        # Use the native downloader with its own HTTP handling. Only the canonical watch URL is passed in.
+        command = self.command(identifier, "--no-simulate", "--no-continue", "--no-part", "--retries", "1",
+                               "--max-filesize", "100M", "-o", str(directory / "source.%(ext)s"))
+        deadline = time.monotonic() + 120
+        with TemporaryFile() as log, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT) as process:
+            try:
+                while process.poll() is None:
+                    if any(path.stat().st_size > MAX_IMPORT_BYTES for path in directory.iterdir()):
+                        raise ImportError(f"El audio supera 100 MiB. {MANUAL}", 413)
+                    if time.monotonic() > deadline:
+                        raise ImportError(f"La descarga de YouTube tardó demasiado. {MANUAL}", 503)
+                    time.sleep(0.2)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            if process.returncode:
+                log.seek(0)
+                detail = log.read(65536).decode(errors="replace")
+                if "max-filesize" in detail or "file is larger" in detail.lower():
+                    raise ImportError(f"El audio supera 100 MiB. {MANUAL}", 413)
+                raise downloader_error(detail)
+        for extension in (".m4a", ".webm"):
+            source = directory / f"source{extension}"
+            if source.is_file():
+                size = source.stat().st_size
+                if size > MAX_IMPORT_BYTES:
+                    raise ImportError(f"El audio supera 100 MiB. {MANUAL}", 413)
+                if size:
+                    return source
+        raise ImportError(f"YouTube no entregó un archivo de audio. {MANUAL}", 503)

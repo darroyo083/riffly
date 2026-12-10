@@ -1,61 +1,39 @@
-# Importar desde YouTube
+# Importar directamente desde YouTube
 
-En el estudio, selecciona **YouTube**, pega un enlace a un vídeo y pulsa **Ver vídeo**. Puedes elegir toda la grabación o indicar el inicio y el final en formato `MM:SS`. Elige el instrumento y, si el proveedor lo permite, activa el aislamiento. Al abrir la tablatura, el reproductor usa el audio importado y cuenta desde el inicio del fragmento. **Ver en YouTube** abre el vídeo en el segundo de inicio que elegiste.
+En el estudio, selecciona **YouTube** y pega el enlace. Riffly muestra el título, la duración y la miniatura. Elige el instrumento y pulsa **Crear tablatura**. Para transcribir un solo, selecciona **Fragmento** e indica el inicio y el final, por ejemplo `2:30` y `3:15`. Puedes pegar enlaces de `youtube.com/watch`, `youtu.be` y `youtube.com/shorts`.
 
-Riffly admite enlaces HTTPS a `youtube.com/watch`, `youtu.be` y `youtube.com/shorts`. La interfaz muestra el título y la miniatura. Con la YouTube Data API muestra la duración del vídeo. Sin una clave, consulta el título mediante oEmbed y, si hay una copia autorizada registrada, indica la duración de esa copia. El recorte admite de 0,25 segundos a 10 minutos y la copia de entrada puede ocupar hasta 100 MiB. Si el vídeo y el archivo tienen duraciones distintas, la importación queda limitada por el más corto.
+La importación funciona con la configuración predeterminada de Docker. El enlace se resuelve con yt-dlp y su descargador obtiene una pista de audio. FFmpeg recorta el tramo y lo entrega al mismo motor de transcripción, separación opcional y digitación que usan las subidas. Al abrir la tablatura, el reproductor cuenta desde el inicio del fragmento. **Ver en YouTube** abre el vídeo en el segundo de inicio que elegiste.
 
-## Fuentes de audio autorizadas
+## Caché y límites
 
-El enlace identifica el vídeo. FFmpeg trabaja con una copia que el operador tiene permiso para usar y compartir con los proveedores remotos. El catálogo inicial usa los MP3 originales de *Carefree* y *Clear Air*, publicados por Kevin MacLeod bajo CC BY 4.0 en Incompetech. Riffly muestra la atribución y comprueba la huella SHA-256 antes de recortar. Si tu enlace carece de una copia registrada, selecciona **Subir el audio manualmente**. Para tus propios vídeos, también puedes obtener el archivo en YouTube Studio y cargarlo o incorporarlo al catálogo. Carefree · Clear Air · [YouTube Studio](https://support.google.com/youtube/answer/56100)
+- El caché de SQLite reutiliza un trabajo con el mismo vídeo, recorte, instrumento, aislamiento, tempo y proveedor. Un enlace corto y otro largo al mismo vídeo comparten el trabajo. Si falló, puedes volver a solicitarlo.
+- Puedes procesar hasta 10 minutos por trabajo. La descarga de entrada está limitada a 100 MiB y dos minutos. Para recortar, Riffly descarga primero la pista de audio completa del vídeo. Un vídeo largo puede superar el límite aun cuando selecciones un solo corto.
+- La descarga intermedia se elimina al terminar. El audio normalizado de los trabajos listos permanece en el volumen junto a la tablatura para reproducción, edición y exportación. Las tablaturas de importaciones anteriores se conservan en el historial.
 
-Las condiciones de YouTube limitan la descarga y el acceso automatizado. Las políticas de la API también restringen guardar o separar el contenido audiovisual servido por YouTube. Se evaluaron yt-dlp, que mantiene extractores y requiere actualizaciones ante cambios de YouTube, y YouTube.js, que usa la API interna. Para evitar depender de esos mecanismos, Riffly consulta metadatos de YouTube y consume las copias autorizadas por separado. [Condiciones de YouTube](https://www.youtube.com/t/terms) · [Políticas de la API](https://developers.google.com/youtube/terms/developer-policies) · [yt-dlp](https://github.com/yt-dlp/yt-dlp) · [YouTube.js](https://github.com/LuanRT/YouTube.js)
-
-### Añadir una copia propia en Docker
-
-Guarda el audio y un `catalog.json` en la misma carpeta. Usa el ID exacto que consta en la URL y la duración verificada del archivo. Alinea el inicio del archivo con el vídeo para que las marcas de tiempo correspondan. Una intro o un montaje diferente producirán un desplazamiento.
-
-```json
-{
-  "ID_DEL_VIDEO": {
-    "file": "grabacion.wav",
-    "duration": 195.25,
-    "credit": "Título y autor de la grabación",
-    "license_url": "https://example.org/licencia"
-  }
-}
-```
-
-Sustituye `ID_DEL_VIDEO` por los 11 caracteres reales. Define `RIFFLY_YOUTUBE_CATALOG=/app/authorized/catalog.json` en `.env` y monta esa carpeta en modo lectura con un archivo adicional de Compose. La aplicación lee el catálogo al arrancar.
-
-```yaml
-services:
-  riffly:
-    volumes:
-      - ./authorized:/app/authorized:ro
-```
+## Docker y VPS
 
 ```sh
-docker compose -f compose.yaml -f compose.authorized.yaml up --build -d
+docker compose up --build -d
 ```
 
-Si quieres la duración exacta del vídeo, habilita YouTube Data API v3 en tu proyecto de Google y define `RIFFLY_YOUTUBE_API_KEY` en `.env`. Es opcional. Si la consulta devuelve un error HTTP por cuota o por clave, Riffly intenta oEmbed. [Documentación de videos.list](https://developers.google.com/youtube/v3/docs/videos/list)
+La imagen incluye FFmpeg, yt-dlp y Node 24, que ejecuta los componentes JavaScript de yt-dlp. El servicio publica su puerto en loopback. Mantiene un trabajo activo y los límites de 2 vCPU y 768 MiB. La inferencia sigue a cargo de los proveedores remotos configurados. La importación usa la salida HTTPS del servidor hacia YouTube y su CDN y el navegador carga la miniatura desde `i.ytimg.com`. [Documentación de yt-dlp](https://github.com/yt-dlp/yt-dlp) · [Componentes JavaScript de yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/EJS)
 
-## Caché, progreso y operación en un VPS
+| Mensaje o situación | Qué puedes hacer |
+|---|---|
+| Vídeo privado, restringido o bloqueado para la IP del VPS | Usa **Subir el audio manualmente** con un archivo que puedas utilizar. |
+| YouTube o el proveedor no está disponible | Reintenta más tarde. Los trabajos fallidos pueden volver a solicitarse. |
+| La canción supera 10 minutos | Selecciona un fragmento. Si la pista original supera el límite de descarga, sube el fragmento como MP3 o WAV. |
+| YouTube cambia su reproductor | Revisa la versión de yt-dlp en `backend/requirements.txt` y reconstruye la imagen después de actualizarla. |
 
-La URL se valida y se reduce al ID del vídeo. El backend usa destinos HTTPS fijos y rechaza redirecciones. En el catálogo editable solo admite archivos MP3 o WAV bajo la carpeta del catálogo. La aplicación informa de vídeos privados, retirados o restringidos según la respuesta disponible. El progreso aparece por etapas mientras el navegador consulta el trabajo en segundo plano.
+Usa la función con vídeos que puedas descargar. Las condiciones de YouTube distinguen el consumo personal de la descarga de contenido. La integración usa acceso público sin iniciar sesión. [Condiciones de YouTube](https://www.youtube.com/t/terms)
 
-El caché en SQLite reutiliza los trabajos con el mismo vídeo, huella de audio, recorte, pista, aislamiento, tempo y proveedor. Dos formas de la URL del mismo vídeo encuentran el mismo trabajo, incluso si sigue en cola, y abren su revisión guardada. Un fallo permite reintentar. El nombre del trabajo procede de la copia autorizada. El título consultado en YouTube se muestra en la vista previa y la respuesta lleva `Cache-Control: no-store`. Para una canción completa disponible en MP3, el proveedor recibe ese archivo compacto. Los recortes se preparan en WAV. El original descargado, la entrada temporal y la respuesta intermedia del separador se eliminan automáticamente. El audio normalizado de los trabajos listos se conserva en el volumen con la tablatura para reproducción, edición y exportación.
+## Validación reproducible
 
-La instancia necesita salida HTTPS hacia YouTube y los proveedores de transcripción. La descarga de las dos pistas iniciales también usa Incompetech. El navegador consulta las miniaturas en `i.ytimg.com`. Una restricción regional, un bloqueo del centro de datos, un cambio de archivo en origen, un fallo remoto o una cuota pueden impedir la importación. Puedes usar una copia propia registrada si los metadatos públicos siguen accesibles, o subir el audio autorizado directamente. Compose mantiene un trabajo activo y los mismos límites de CPU y RAM del resto de Riffly. La función se ha probado en Docker local.
+Pasaron 40 pruebas del backend y los seis casos Playwright en Docker y Chromium. Un ID de vídeo no disponible devolvió HTTP 404 con acceso a la subida manual. Vídeo Carefree · Vídeo Clear Air
 
-## Verificación
-
-Las pruebas del backend cubren la validación de enlaces, las restricciones de acceso, los límites del recorte, la limpieza, el caché y el reintento tras un fallo. Las tres pruebas de YouTube de Playwright pasaron en Docker y Chromium con MuScriptor remoto. Vídeo Carefree · Vídeo Clear Air
-
-| Prueba | Audio procesado | Notas en el borrador | Tiempo observado |
+| Importación real | Audio en la tablatura | Notas | Tiempo de la prueba |
 |---|---:|---:|---:|
-| *Carefree*, de 0:02 a 0:14, reproducción sincronizada y caché | 12,0 s | 119 | 51,5 s |
-| *Clear Air*, grabación completa | 183,8 s | 845 | ≈96 s |
-| URL inválida y vuelta a la subida manual | — | — | 0,55 s |
+| *Carefree*, de 0:02 a 0:14, con cursor sincronizado y verificación del caché | 12,0 s | 115 | 37,6 s |
+| *Clear Air*, grabación completa | 183,8 s | 841 | 47,2 s |
 
-El tiempo incluye metadatos, descarga de la copia autorizada, transcripción remota y comprobaciones del navegador. La ejecución local del contenedor que atendió estas pruebas y una segunda suite registró un pico de 112,5 MiB y 9,27 s acumulados de CPU hasta la comprobación de *Clear Air*. Para ese trabajo, el MP3 de entrada ocupó 7,0 MiB frente a los aproximadamente 31 MiB del WAV normalizado. La inspección del trabajo finalizado encontró únicamente el WAV de reproducción. Durante otras ejecuciones, la demo de MuScriptor devolvió errores temporales de disponibilidad.
+El tiempo incluye la consulta, la descarga, el procesamiento, la inferencia remota y las comprobaciones del navegador. La instancia de pruebas registró un pico de 353 MiB y 24 s de CPU acumulados durante la validación. Las mediciones corresponden a Docker local con la configuración de recursos de Compose.

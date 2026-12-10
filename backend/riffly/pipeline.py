@@ -64,8 +64,10 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
                providers: RemoteProviders | None = None) -> tuple[float, Score, str | None, list[Detection]]:
     providers = providers or RemoteProviders.from_env()
     duration = decode(source, folder / "audio.wav")
-    if (origin := job.get("origin")) and abs(duration - (origin["end"] - origin["start"])) > 0.1:
-        raise AudioError("La duración de la copia no coincide con la fuente registrada.")
+    if origin := job.get("origin"):
+        tolerance = 1 if origin.get("at_end") else 0.1
+        if abs(duration - (origin["end"] - origin["start"])) > tolerance:
+            raise AudioError("La duración del audio descargado no coincide con el fragmento solicitado.")
     target = source
     remote_stem = folder / "remote-stem"
     try:

@@ -43,7 +43,7 @@ export interface Job {
   warning: string | null;
   revision: number;
   has_detections?: boolean;
-  origin?: { video_id: string; start: number; end: number; credit: string; license_url: string } | null;
+  origin?: { video_id: string; start: number; end: number; credit?: string; license_url?: string } | null;
   reused?: boolean;
 }
 

@@ -5,12 +5,7 @@ export interface Video {
   video_id: string;
   title: string;
   thumbnail: string;
-  duration: number | null;
-  duration_source: 'video' | 'audio' | null;
-  audio_duration: number | null;
-  importable: boolean;
-  credit: string | null;
-  license_url: string | null;
+  duration: number;
 }
 
 export type Segment = { start?: number; end?: number };
@@ -39,11 +34,7 @@ export function YouTubeInput({ onSelection, onManual }: {
 
   const select = (media: Video, mode: string, from: string, to: string) => {
     setError('');
-    if (!media.importable) {
-      onSelection(null);
-      return;
-    }
-    const limit = Math.min(media.duration ?? Infinity, media.audio_duration ?? Infinity);
+    const limit = media.duration;
     const left = mode === 'full' ? 0 : seconds(from);
     const right = mode === 'full' ? limit : seconds(to);
     if (left === undefined || right === undefined) {
@@ -59,7 +50,7 @@ export function YouTubeInput({ onSelection, onManual }: {
     onSelection({ url: `https://www.youtube.com/watch?v=${media.video_id}`, segment: { start: left, end: right } });
   };
 
-  const lookup = async () => {
+  const lookup = async (link: string) => {
     const current = ++query.current;
     setLoading(true);
     setError('');
@@ -67,14 +58,15 @@ export function YouTubeInput({ onSelection, onManual }: {
     onSelection(null);
     try {
       const result = await request<Video>('/youtube/resolve', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: link.trim() }),
       });
       if (current !== query.current) return;
       setVideo(result);
-      setRange('full');
+      const initialRange = result.duration > 600 ? 'clip' : 'full';
+      setRange(initialRange);
       setStart('');
       setEnd('');
-      select(result, 'full', '', '');
+      select(result, initialRange, '', '');
     } catch (reason) {
       if (current === query.current) setError((reason as Error).message);
     } finally { if (current === query.current) setLoading(false); }
@@ -83,7 +75,18 @@ export function YouTubeInput({ onSelection, onManual }: {
   return <section className="youtube-input" aria-label="Enlace de YouTube">
     <div className="setup-options youtube-row">
       <label>URL de YouTube<input type="url" aria-label="URL de YouTube" placeholder="https://youtu.be/…"
-        value={url} onChange={event => {
+        value={url} onPaste={event => {
+          const pasted = event.clipboardData.getData('text').trim();
+          if (!pasted.startsWith('https://')) return;
+          event.preventDefault();
+          setUrl(pasted);
+          void lookup(pasted);
+        }} onKeyDown={event => {
+          if (event.key === 'Enter' && url.trim() && !loading && !video) {
+            event.preventDefault();
+            void lookup(url);
+          }
+        }} onChange={event => {
           query.current += 1;
           setLoading(false);
           setUrl(event.target.value);
@@ -91,28 +94,25 @@ export function YouTubeInput({ onSelection, onManual }: {
           setError('');
           onSelection(null);
         }} /></label>
-      <button className="button secondary" type="button" disabled={!url.trim() || loading} onClick={() => void lookup()}
+      <button className="button secondary" type="button" disabled={!url.trim() || loading} onClick={() => void lookup(url)}
         aria-describedby="youtube-terms">
         {loading ? 'Consultando…' : 'Ver vídeo'}
       </button>
     </div>
-    <p className="provider-help" id="youtube-terms">Al pulsar «Ver vídeo», aceptas las{' '}
-      <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">condiciones de YouTube</a>{' '}
-      y la <a href="/privacidad.html" target="_blank" rel="noreferrer">política de privacidad</a>.</p>
+    <p className="provider-help" id="youtube-terms">Usa vídeos que puedas descargar.{' '}
+      <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">Condiciones de YouTube</a>.</p>
     {video && <div className="youtube-preview">
       <img src={video.thumbnail} alt="" width="120" height="90" referrerPolicy="no-referrer" />
       <div><strong>{video.title}</strong>
-        <p>YouTube{video.duration ? ` · ${timecode(video.duration)}` : ''}</p>
-        {video.duration_source === 'audio' && <p>Duración de la copia original</p>}
-        {video.credit && <a href={video.license_url ?? undefined} target="_blank" rel="noreferrer">{video.credit}</a>}
+        <p>YouTube · {timecode(video.duration)}</p>
       </div>
     </div>}
-    {video?.importable && <div className="setup-options">
+    {video && <div className="setup-options">
       <label>Parte a transcribir<select aria-label="Parte a transcribir" value={range} onChange={event => {
         setRange(event.target.value);
         select(video, event.target.value, start, end);
       }}>
-        <option value="full">Canción completa</option><option value="clip">Fragmento</option>
+        <option value="full" disabled={video.duration > 600}>Canción completa</option><option value="clip">Fragmento</option>
       </select></label>
       {range === 'clip' && <div className="setup-options">
         <label>Inicio<input type="text" placeholder="2:30" value={start} onChange={event => {
@@ -123,9 +123,8 @@ export function YouTubeInput({ onSelection, onManual }: {
         }} /></label>
       </div>}
     </div>}
-    {video && !video.importable && <p className="role-help">Este vídeo carece de una copia autorizada en Riffly.</p>}
+    {video && video.duration > 600 && <p className="role-help">Elige un fragmento de hasta 10 minutos.</p>}
     {error && <p className="notice error" role="alert">{error}</p>}
-    {(!video || !video.importable) &&
-      <button type="button" className="text-button" onClick={onManual}>Subir el audio manualmente</button>}
+    <button type="button" className="text-button" onClick={onManual}>Subir el audio manualmente</button>
   </section>;
 }

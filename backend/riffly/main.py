@@ -81,7 +81,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                youtube: YouTube | None = None) -> FastAPI:
     jobs = Jobs((root or Path(os.getenv("RIFFLY_DATA", ".data"))).resolve())
     providers = providers or RemoteProviders.from_env()
-    youtube = youtube or YouTube.from_env()
+    youtube = youtube or YouTube()
     stop, wake = Event(), Event()
 
     def consume():
@@ -221,23 +221,19 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         check_separation(link.track, link.separate)
         try:
             identifier = video_id(link.url)
-            source = youtube.source_for(identifier)
             metadata = youtube.resolve(identifier)
-            start, end = segment(min(source.duration, metadata["duration"] or source.duration),
-                                 link.start, link.end)
-            asset = source.identity
+            start, end = segment(metadata["duration"], link.start, link.end)
         except YouTubeError as error:
             raise HTTPException(error.status, str(error)) from error
-        origin = {"video_id": identifier, "start": start, "end": end, "asset": asset,
-                  "credit": source.credit, "license_url": source.license_url}
+        origin = {"video_id": identifier, "start": start, "end": end,
+                  "at_end": end == round(metadata["duration"], 3)}
         services = [providers.transcription, providers.separation if link.separate else None]
         provider_key = [(provider.name, getattr(provider, "base", "")) if provider else None
                         for provider in services]
-        extension = source.input_extension(start, end)
-        identity = [identifier, asset, start, end, extension, link.track, link.separate, link.bpm, provider_key]
+        identity = ["youtube", identifier, start, end, link.track, link.separate, link.bpm, provider_key]
         cache_key = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
         job = jobs.create_import({
-            "id": str(uuid4()), "name": source.name, "extension": extension,
+            "id": str(uuid4()), "name": f"{metadata['title']}.wav", "extension": ".wav",
             "track": link.track, "separate": link.separate, "bpm": link.bpm or 0, "created": time.time(),
             "origin": json.dumps(origin), "cache_key": cache_key,
         })

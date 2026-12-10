@@ -96,8 +96,9 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
     {job.origin && <p className="workspace-meta">
       <a href={`https://www.youtube.com/watch?v=${job.origin.video_id}&t=${Math.floor(job.origin.start)}s`}
         target="_blank" rel="noreferrer">Ver en YouTube</a>
-      {' · '}{timecode(job.origin.start)}–{timecode(job.origin.end)}{' · '}
-      <a href={job.origin.license_url} target="_blank" rel="noreferrer">{job.origin.credit}</a>
+      {' · '}{timecode(job.origin.start)}–{timecode(job.origin.end)}
+      {job.origin.credit && job.origin.license_url && <> · <a href={job.origin.license_url}
+        target="_blank" rel="noreferrer">{job.origin.credit}</a></>}
     </p>}
     {job.reused && <p className="notice" role="status">Se ha recuperado una transcripción anterior de este fragmento.</p>}
     <Transport job={job} audio={audio} onError={setError} />

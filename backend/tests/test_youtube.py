@@ -1,15 +1,16 @@
 import io
 import math
+import subprocess
 import wave
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.riffly.main import create_app
 from backend.riffly.music import Detection
+from backend.riffly.pipeline import ffmpeg
 from backend.riffly.providers import ProviderError, RemoteProviders, Transcription
-from backend.riffly.youtube import AuthorizedAudio, ImportError, YouTube, segment, video_id
+from backend.riffly.youtube import ImportError, YouTube, checked_media_url, downloader_error, segment, video_id
 from backend.tests.test_api import finish
 
 ID = "TestVideo01"
@@ -59,101 +60,88 @@ def makes_wave(path):
         audio.writeframes(b"\x00\x00" * 8000)
 
 
-def test_youtube_authorized_import_caches_worker_result_and_cleans_temporary_audio(tmp_path):
-    original = tmp_path / "authorized.wav"
-    makes_wave(original)
-    calls = []
+@pytest.fixture
+def media(tmp_path):
+    wavefile = tmp_path / "sample.wav"
+    makes_wave(wavefile)
+    audiofile = tmp_path / "sample.m4a"
+    subprocess.run([ffmpeg(), "-v", "error", "-i", str(wavefile), "-c:a", "aac", str(audiofile)], check=True)
+    return audiofile.read_bytes()
 
-    def metadata(request):
-        assert request.url.host == "www.youtube.com"
-        assert request.url.path == "/oembed"
-        assert request.url.params["url"].startswith("https://www.youtube.com/watch?v=")
-        return httpx.Response(200, json={"title": "Una grabación autorizada"})
+
+def make_youtube(media, downloads):
+    class FixtureYouTube(YouTube):
+        def extract(self, identifier):
+            return {"id": identifier, "title": "Grabación", "duration": 1,
+                    "url": "https://audio.googlevideo.com/videoplayback", "ext": "m4a"}
+
+        def download(self, identifier, directory):
+            downloads.append((identifier, directory))
+            source = directory / "source.m4a"
+            source.write_bytes(media)
+            return source
+
+    return FixtureYouTube()
+
+
+def test_direct_import_uses_audio_stream_and_caches_worker_result(tmp_path, media):
+    downloads, transcriptions = [], []
 
     class Transcriber:
         name = "Spy de inferencia"
 
         def transcribe(self, audio, track, duration):
-            calls.append((track, duration))
+            transcriptions.append((track, duration))
             return Transcription([Detection(start=.05, end=.2, pitch=45)], 120)
 
-    youtube = YouTube({ID: AuthorizedAudio(1, "Autora · CC BY", "https://creativecommons.org/licenses/by/4.0/",
-                                           file=original)}, transport=httpx.MockTransport(metadata))
     data = tmp_path / "jobs"
-    with TestClient(create_app(data, RemoteProviders(Transcriber(), None), youtube)) as client:
+    with TestClient(create_app(data, RemoteProviders(Transcriber(), None), make_youtube(media, downloads))) as client:
         url = f"https://youtu.be/{ID}"
         preview = client.post("/api/youtube/resolve", json={"url": url})
-        resolved = preview.json()
         assert preview.headers["Cache-Control"] == "no-store"
-        assert resolved["title"] == "Una grabación autorizada"
-        assert resolved["duration"] == 1
-        assert resolved["importable"] is True
-        unknown = client.post("/api/youtube/resolve", json={"url": "https://youtu.be/aaaaaaaaaaa"})
-        assert unknown.json()["importable"] is False
-        assert client.post("/api/youtube/jobs", json={"url": "https://youtu.be/aaaaaaaaaaa"}).status_code == 404
+        assert preview.json()["duration"] == 1
+        assert "url" not in preview.json()
         request = {"url": url, "start": .15, "end": .75}
         submitted = client.post("/api/youtube/jobs", json=request)
         assert submitted.status_code == 202
         job_id = submitted.json()["id"]
-        second = client.post("/api/youtube/jobs", json=request | {
-            "url": f"https://www.youtube.com/shorts/{ID}"})
+        second = client.post("/api/youtube/jobs", json=request | {"url": f"https://www.youtube.com/shorts/{ID}"})
         assert second.json()["id"] == job_id
         assert second.json()["reused"] is True
         job = finish(client, job_id)
         assert job["status"] == "ready", job.get("error")
-        assert job["name"] == "authorized.wav"
         assert job["origin"]["start"] == .15
-        assert abs(job["duration"] - .6) < .02
-        assert len(calls) == 1
+        assert len(transcriptions) == 1
+        assert [identifier for identifier, _ in downloads] == [ID]
+        assert not downloads[0][1].exists()
         response = client.get(f"/api/jobs/{job_id}/audio/original")
-        assert response.status_code == 200
         with wave.open(io.BytesIO(response.content)) as audio:
             assert abs(audio.getnframes() / audio.getframerate() - .6) < .02
         assert not (data / job_id / "source.wav").exists()
-        assert not (data / job_id / ".authorized-original").exists()
 
 
-def test_restricted_video_returns_manual_fallback():
-    service = YouTube(transport=httpx.MockTransport(lambda request: httpx.Response(403)))
-    with pytest.raises(ImportError) as failure:
-        service.resolve(ID)
-    assert failure.value.status == 404
+def test_only_canonical_youtube_id_is_sent_to_the_extractor():
+    command = YouTube.command(ID, "--skip-download")
+    assert command[-2:] == ["--", f"https://www.youtube.com/watch?v={ID}"]
+    assert command[command.index("--use-extractors") + 1] == "Youtube"
+    with pytest.raises(ImportError):
+        YouTube.command("https://example.com/")
+    assert checked_media_url("https://audio.googlevideo.com/videoplayback")
+    for url in ("http://audio.googlevideo.com/", "https://audio.googlevideo.com.evil.example/",
+                "https://audio.googlevideo.com@127.0.0.1/", "https://audio.googlevideo.com:8080/"):
+        with pytest.raises(ImportError):
+            checked_media_url(url)
 
 
-def test_official_api_returns_exact_video_duration():
-    def metadata(request):
-        assert request.url.host == "www.googleapis.com"
-        assert request.url.params["id"] == ID
-        return httpx.Response(200, json={"items": [{
-            "status": {"privacyStatus": "public"},
-            "snippet": {"title": "Grabación", "liveBroadcastContent": "none"},
-            "contentDetails": {"duration": "PT3M14S"},
-        }]})
-
-    video = YouTube(api_key="test-key", transport=httpx.MockTransport(metadata)).resolve(ID)
-    assert video["duration"] == 194
-    assert video["duration_source"] == "video"
-    assert video["thumbnail"].startswith("https://i.ytimg.com/")
-    assert video["importable"] is False
+@pytest.mark.parametrize("detail,status", [("Sign in to confirm you're not a bot", 403),
+                                            ("This video is unavailable", 404), ("timeout", 503)])
+def test_error_mapping(detail, status):
+    error = downloader_error(detail)
+    assert error.status == status
+    assert "manualmente" in str(error)
 
 
-def test_metadata_redirect_is_not_followed():
-    requests = []
-
-    def redirect(request):
-        requests.append(request.url.host)
-        return httpx.Response(302, headers={"Location": "http://169.254.169.254/"})
-
-    service = YouTube(transport=httpx.MockTransport(redirect))
-    with pytest.raises(ImportError) as failure:
-        service.resolve(ID)
-    assert failure.value.status == 503
-    assert requests == ["www.youtube.com"]
-
-
-def test_failed_import_can_be_retried(tmp_path):
-    original = tmp_path / "authorized.wav"
-    makes_wave(original)
+def test_failed_import_can_be_retried(tmp_path, media):
     calls = []
 
     class Transcriber:
@@ -165,10 +153,7 @@ def test_failed_import_can_be_retried(tmp_path):
                 raise ProviderError("Proveedor no disponible.")
             return Transcription([Detection(start=.05, end=.2, pitch=45)], 120)
 
-    source = AuthorizedAudio(1, "Autora · CC BY", "https://creativecommons.org/licenses/by/4.0/", file=original)
-    youtube = YouTube({ID: source}, transport=httpx.MockTransport(
-        lambda request: httpx.Response(200, json={"title": "Grabación"})
-    ))
+    youtube = make_youtube(media, [])
     with TestClient(create_app(tmp_path / "jobs", RemoteProviders(Transcriber(), None), youtube)) as client:
         request = {"url": f"https://youtu.be/{ID}"}
         failed = client.post("/api/youtube/jobs", json=request).json()

@@ -8,7 +8,7 @@ Riffly convierte grabaciones en borradores editables de tablatura de guitarra y 
 docker compose up --build -d
 ```
 
-Abre [Riffly](http://127.0.0.1:8000), selecciona un MP3 o WAV o pega un enlace de YouTube con copia autorizada en el catálogo, y elige el instrumento. Activa el aislamiento si quieres escuchar la pista separada. Puedes definir el tempo al subir el archivo o corregirlo al editar. Riffly admite hasta 100 MiB y 10 minutos por archivo. El proveedor puede imponer un límite inferior. [Importación desde YouTube](docs/youtube.md)
+Abre [Riffly](http://127.0.0.1:8000), selecciona un MP3 o WAV o pega un enlace de YouTube, y elige el instrumento. Activa el aislamiento si quieres escuchar la pista separada. Puedes definir el tempo al subir el archivo o corregirlo al editar. Riffly admite hasta 100 MiB de entrada y 10 minutos por trabajo. El proveedor puede imponer un límite inferior. [Importación desde YouTube](docs/youtube.md)
 
 El repositorio de GitHub es privado. El código de Riffly tiene licencia MIT y el contenedor distribuye alphaTab y Bravura con sus avisos respectivos. Las condiciones de los modelos alojados, los archivos de audio y los servicios externos se aplican por separado. [Licencia de Riffly](LICENSE) · [Código y licencia de alphaTab](https://github.com/CoderLine/alphaTab) · [Bravura](https://github.com/steinbergmedia/bravura)
 
@@ -20,7 +20,7 @@ flowchart LR
   API -->|"Metadatos públicos"| YouTube["YouTube"]
   API --> Store["SQLite y archivos persistentes"]
   Store --> Worker["Un trabajo de fondo a la vez"]
-  Worker -->|"Copia autorizada"| Audio["Catálogo de audio"]
+  Worker -->|"Audio del vídeo"| Audio["yt-dlp / FFmpeg"]
   Worker -->|"Opcional: pista WAV"| Demucs["Demucs alojado"]
   Worker -->|"Notas y tempo"| MuScriptor["Transcriptor alojado"]
   Worker -->|"Digitación y borrador"| Store
@@ -78,6 +78,6 @@ npx playwright install chromium
 npm test
 ```
 
-Para desarrollo sin Docker, usa Python 3.12, Node 24, FFmpeg y la instalación anterior. Desde la raíz ejecuta `python -m uvicorn backend.riffly.main:app --port 8000`. Ejecuta `npm run dev` en `frontend/` para abrir Vite, que redirige `/api` al backend.
+Para desarrollo sin Docker, usa Python 3.12, Node 24, FFmpeg y la instalación anterior. Node debe estar disponible en el PATH del backend para yt-dlp. Desde la raíz ejecuta `python -m uvicorn backend.riffly.main:app --port 8000`. Ejecuta `npm run dev` en `frontend/` para abrir Vite, que redirige `/api` al backend.
 
 La transcripción produce un borrador. Una misma altura se toca en diferentes cuerdas, las duraciones pueden alargarse, el tempo puede salir a la mitad y una pista aislada puede perder notas. Las opciones principal y rítmica aplican heurísticas sobre la guitarra. El editor permite añadir y exportar técnicas. La detección automática depende de las señales del proveedor. [Investigación y validación del MVP](docs/evaluacion.md)
