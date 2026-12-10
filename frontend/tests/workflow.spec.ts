@@ -16,6 +16,9 @@ test('real WAV → remote transcription → synced playback → persistent edit 
   await expect(heading).toBeVisible({ timeout: 180_000 });
   await expect(page.locator('.score-scroll svg').first()).toBeVisible();
   await expect(page.getByRole('row').nth(1)).toBeVisible();
+  await page.getByRole('combobox', { name: 'Modo de digitación' }).selectOption('solo');
+  await page.getByRole('button', { name: 'Regenerar digitación' }).click();
+  await expect(page.getByText('Digitación regenerada.', { exact: false })).toBeVisible();
 
   await page.getByLabel('Velocidad').selectOption('0.5');
   await page.getByRole('button', { name: 'Repetir', exact: true }).click();

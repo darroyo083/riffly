@@ -14,7 +14,7 @@ from uuid import uuid4
 import httpx
 import pretty_midi
 
-from .music import Detection, Track, tuning_for
+from .music import Detection, Track
 
 DEFAULT_MUSCRIPTOR = "https://muscriptor.kyutai.org"
 DEFAULT_DEMUCS = "https://eziamachukwu-spleeter-ht-demucs-stem-separation-2025.hf.space"
@@ -23,6 +23,11 @@ MIDI_LIMIT = 4 * 1024 * 1024
 STEM_LIMIT = 125 * 1024 * 1024
 GUITARS = ("acoustic_guitar", "clean_electric_guitar", "distorted_electric_guitar")
 BASSES = ("acoustic_bass", "electric_bass")
+
+
+def pitch_range(track: Track) -> range:
+    # Keep notes that become playable in an alternate tuning. The digitizer validates its fretboard.
+    return range(16 if track == "bass" else 24, 101)
 
 
 class ProviderError(Exception):
@@ -58,15 +63,21 @@ def decode_midi(content: bytes, track: Track, duration: float, *, labelled: bool
     except (ValueError, EOFError, IndexError, OSError, KeyError) as error:
         raise ProviderError("No se pudo leer el MIDI del transcriptor.") from error
     programs = range(32, 40) if track == "bass" else range(24, 32)
-    tuning = tuning_for(track)
+    pitches = pitch_range(track)
     events = []
     for instrument in midi.instruments:
         if instrument.is_drum or (labelled and instrument.program not in programs):
             continue
         bends = sorted(instrument.pitch_bends, key=lambda bend: bend.time)
         cursor = 0
-        for note in sorted(instrument.notes, key=lambda note: note.start):
-            if not min(tuning) <= note.pitch <= max(tuning) + 24:
+        ordered = sorted(instrument.notes, key=lambda note: note.start)
+        previous_end = 0.0
+        for i, note in enumerate(ordered):
+            overlap = previous_end > note.start + 0.001 or (
+                i + 1 < len(ordered) and ordered[i + 1].start < note.end - 0.001
+            )
+            previous_end = max(previous_end, note.end)
+            if note.pitch not in pitches:
                 continue
             if note.start < 0 or note.start >= duration:
                 continue
@@ -77,7 +88,7 @@ def decode_midi(content: bytes, track: Track, duration: float, *, labelled: bool
                 cursor += 1
             peak = 0
             index = cursor
-            while index < len(bends) and bends[index].time < end:
+            while not overlap and index < len(bends) and bends[index].time < end:
                 peak = max(peak, bends[index].pitch)
                 index += 1
             events.append(Detection(start=note.start, end=end, pitch=note.pitch, confidence=1,
@@ -120,7 +131,7 @@ def format_error(error: Exception, service: str) -> ProviderError:
 def decode_muscriptor(lines, instruments, track: Track, duration: float) -> Transcription:
     active = {}
     notes = []
-    low, *_, high = reversed(tuning_for(track))
+    pitches = pitch_range(track)
     for line in lines:
         if not line.startswith("data:"):
             continue
@@ -136,7 +147,7 @@ def decode_muscriptor(lines, instruments, track: Track, duration: float) -> Tran
             if note:
                 pitch, start = note
                 end = min(duration, float(data["end_time"]))
-                if low <= pitch <= high + 24 and 0 <= start < duration and end - start >= 0.025:
+                if pitch in pitches and 0 <= start < duration and end - start >= 0.025:
                     notes.append(Detection(start=start, end=end, pitch=pitch, confidence=1))
         elif data["type"] == "transcription_complete":
             bpm = (data.get("beat_grid") or {}).get("bpm")

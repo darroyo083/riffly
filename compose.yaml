@@ -15,6 +15,8 @@ services:
       RIFFLY_HF_TOKEN: "${RIFFLY_HF_TOKEN:-}"
       RIFFLY_STEM_URL: "${RIFFLY_STEM_URL:-}"
       RIFFLY_STEM_TOKEN: "${RIFFLY_STEM_TOKEN:-}"
+      RIFFLY_YOUTUBE_API_KEY: "${RIFFLY_YOUTUBE_API_KEY:-}"
+      RIFFLY_YOUTUBE_CATALOG: "${RIFFLY_YOUTUBE_CATALOG:-}"
     volumes:
       - riffly-data:/app/data
     cpus: 2

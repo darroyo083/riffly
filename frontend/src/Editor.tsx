@@ -1,6 +1,7 @@
 import { DownloadSimple, FloppyDisk, Plus, Trash } from '@phosphor-icons/react';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { request, timecode, titleFor, trackNames, type Draft, type Job, type Note } from './model';
+import { defaultFingering, links, request, techniqueNames, timecode, titleFor, trackNames, type Draft, type Job, type Note, type Technique } from './model';
+import { FingeringPanel } from './FingeringPanel';
 import { exportScore, parseScore } from './notation';
 import { ScoreView } from './ScoreView';
 import { Transport } from './Transport';
@@ -11,6 +12,7 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const [draft, setDraft] = useState(job.score);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [page, setPage] = useState(0);
@@ -18,7 +20,8 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const audio = useRef<HTMLAudioElement>(null);
   const title = titleFor(job.name);
   const duration = job.duration ?? 0;
-  const strings = job.track === 'bass' ? 4 : 6;
+  const strings = (draft.fingering ?? defaultFingering(job.track)).tuning.length;
+  const busy = saving || regenerating;
   const parsed = useMemo(() => {
     try { return { score: parseScore(draft, job.track, duration, title), failed: false }; }
     catch { return { score: null, failed: true }; }
@@ -90,8 +93,21 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
         <button className="button primary" onClick={() => download('gp')} disabled={!parsed.score || !draft.notes.length}><DownloadSimple /> Guitar Pro</button>
       </div>
     </header>
+    {job.origin && <p className="workspace-meta">
+      <a href={`https://www.youtube.com/watch?v=${job.origin.video_id}&t=${Math.floor(job.origin.start)}s`}
+        target="_blank" rel="noreferrer">Ver en YouTube</a>
+      {' · '}{timecode(job.origin.start)}–{timecode(job.origin.end)}{' · '}
+      <a href={job.origin.license_url} target="_blank" rel="noreferrer">{job.origin.credit}</a>
+    </p>}
+    {job.reused && <p className="notice" role="status">Se ha recuperado una transcripción anterior de este fragmento.</p>}
     <Transport job={job} audio={audio} onError={setError} />
     {job.warning && <p className="notice" role="status">{job.warning}</p>}
+    {Boolean(draft.unplaced_notes) && <p className="notice" role="status">
+      {draft.unplaced_notes} notas quedaron sin posición viable. Puedes intentar otra afinación con la detección original.
+    </p>}
+    {Boolean(draft.unplaced_techniques) && <p className="notice" role="status">
+      {draft.unplaced_techniques} técnicas de enlace quedaron sin una cuerda común compatible.
+    </p>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {parsed.failed && <p className="notice error" role="alert">La notación no pudo construirse a partir del borrador.</p>}
     {!draft.notes.length && <p className="notice">No se detectaron notas para esta pista. Puedes añadirlas o probar otra configuración.</p>}
@@ -106,13 +122,20 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
               if (Number.isInteger(next) && next >= 40 && next <= 240) update({ ...draft, bpm: next });
               else event.currentTarget.value = String(draft.bpm);
             }} /></label>
-          <button className="button secondary" disabled={saving} onClick={() => {
+          <button className="button secondary" disabled={busy} onClick={() => {
             const start = Math.min(Math.max(0, duration - 0.1), audio.current?.currentTime ?? 0);
             setEdit({ index: -1, note: { start, end: Math.min(start + 0.25, duration), string: 1, fret: 0, bend: 0, confidence: 1 } });
           }}><Plus /> Añadir nota</button>
-          <button className="button primary" disabled={!dirty || saving} onClick={() => void save()}><FloppyDisk /> Guardar</button>
+          <button className="button primary" disabled={!dirty || busy} onClick={() => void save()}><FloppyDisk /> Guardar</button>
         </div>
       </div>
+      <FingeringPanel job={job} draft={draft} busy={busy} onBusy={setRegenerating} onResult={score => {
+        update(score);
+        setEdit(null);
+        setPage(0);
+        setError('');
+        setNotice('Digitación regenerada. Guarda los cambios para conservarla.');
+      }} />
       {notice && <p className="notice" role="status">{notice}</p>}
       {edit && <form className="note-form" onSubmit={updateEditedNote}>
         {([
@@ -128,18 +151,40 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
               setEdit(current => current && ({ ...current, note: { ...current.note, [field]: value } }));
             }} />
         </label>)}
-        <button className="button primary" type="submit">Aplicar nota</button>
+        <label>Técnica hacia la siguiente nota
+          <select value={edit.note.techniques?.find(tech => links.includes(tech)) ?? ''} onChange={event => {
+            const technique = event.target.value as Technique | '';
+            setEdit(current => current && ({ ...current, note: { ...current.note, techniques: [
+              ...(current.note.techniques ?? []).filter(tech => !links.includes(tech)),
+              ...(technique ? [technique] : []),
+            ] } }));
+          }}>
+            <option value="">Ninguna</option>
+            {links.map(tech => <option key={tech} value={tech}>{techniqueNames[tech]}</option>)}
+          </select>
+        </label>
+        {(['vibrato', 'palm_mute'] as const).map(tech => <label className="check" key={tech}>
+          <input type="checkbox" checked={edit.note.techniques?.includes(tech) ?? false}
+            onChange={event => {
+              const add = event.target.checked;
+              setEdit(current => current && ({ ...current, note: { ...current.note, techniques: [
+                ...(current.note.techniques ?? []).filter(effect => effect !== tech), ...(add ? [tech] : []),
+              ] } }));
+            }} />{techniqueNames[tech]}
+        </label>)}
+        <button className="button primary" type="submit" disabled={busy}>Aplicar nota</button>
         <button className="button secondary" type="button" onClick={() => setEdit(null)}>Cancelar</button>
       </form>}
       {draft.notes.length > 0 && <div className="note-list">
-        <table><thead><tr><th>Inicio</th><th>Duración</th><th>Cuerda</th><th>Traste</th><th>Bend</th><th>Acciones</th></tr></thead>
+        <table><thead><tr><th>Inicio</th><th>Duración</th><th>Cuerda</th><th>Traste</th><th>Bend</th><th>Técnicas</th><th>Acciones</th></tr></thead>
           <tbody>{draft.notes.slice(page * pageSize, (page + 1) * pageSize).map((note, row) => {
             const index = page * pageSize + row;
             return <tr key={index}><td><button className="text-button tabular" aria-label={`Ir a ${note.start.toFixed(2)} segundos`}
               onClick={() => { if (audio.current) audio.current.currentTime = note.start; }}>{note.start.toFixed(2)} s</button></td>
               <td className="tabular">{(note.end - note.start).toFixed(2)} s</td><td>{note.string}</td><td>{note.fret}</td><td>{note.bend || '—'}</td>
-              <td><button className="text-button" disabled={saving} onClick={() => setEdit({ index, note })}>Editar</button>
-                <button className="icon-button" disabled={saving} aria-label={`Eliminar nota ${index + 1}`} onClick={() => {
+              <td>{note.techniques?.map(tech => techniqueNames[tech]).join(', ') || '—'}</td>
+              <td><button className="text-button" disabled={busy} onClick={() => setEdit({ index, note })}>Editar</button>
+                <button className="icon-button" disabled={busy} aria-label={`Eliminar nota ${index + 1}`} onClick={() => {
                   const notes = draft.notes.filter((_, position) => position !== index);
                   update({ ...draft, notes });
                   setPage(Math.min(page, Math.max(0, Math.ceil(notes.length / pageSize) - 1)));

@@ -1,11 +1,15 @@
 import { exporter, importer, midi, Settings, type model } from '@coderline/alphatab';
-import { trackNames, type Draft, type Note, type Track } from './model';
+import { defaultFingering, trackNames, type Draft, type Note, type Technique, type Track } from './model';
 
-const slotsPerBar = 32;
-const rhythmicValues = [32, 16, 8, 4, 2, 1];
+const slotsPerBar = 64;
+const rhythmicValues = [64, 32, 16, 8, 4, 2, 1];
+const pitchNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const effects: Record<Technique, string> = {
+  slide: 'ss', legato_slide: 'sl', vibrato: 'v', hammer_on: 'h', pull_off: 'h', palm_mute: 'pm',
+};
 
 export function toAlphaTex(draft: Draft, track: Track, duration: number): string {
-  const slotsPerSecond = draft.bpm * 8 / 60;
+  const slotsPerSecond = draft.bpm * 16 / 60;
   const total = Math.max(slotsPerBar, Math.ceil(duration * slotsPerSecond / slotsPerBar) * slotsPerBar);
   const starts = new Map<number, Note[]>();
   const ends = new Map<number, Note[]>();
@@ -37,8 +41,9 @@ export function toAlphaTex(draft: Draft, track: Track, duration: number): string
       if (size > remaining) continue;
       const notes = [...active.values()].map(note => {
         if (!attacks.has(note)) return `-.${note.string}`;
-        const bend = note.bend ? `{b (0 ${2 * note.bend})}` : '';
-        return `${note.fret}.${note.string}${bend}`;
+        const properties = new Set((note.techniques ?? []).map(technique => effects[technique]));
+        if (note.bend) properties.add(`b (0 ${2 * note.bend})`);
+        return `${note.fret}.${note.string}${properties.size ? `{${[...properties].join(' ')}}` : ''}`;
       });
       const token = notes.length === 0 ? 'r' : notes.length === 1 ? notes[0] : `(${notes.join(' ')})`;
       beats.push(`:${slotsPerBar / size} ${token}`);
@@ -50,8 +55,9 @@ export function toAlphaTex(draft: Draft, track: Track, duration: number): string
       beats = [];
     }
   }
-  const tuning = track === 'bass' ? 'G2 D2 A1 E1' : 'E4 B3 G3 D3 A2 E2';
-  const instrument = track === 'bass' ? 33 : 27;
+  const settings = draft.fingering ?? defaultFingering(track);
+  const tuning = settings.tuning.map(pitch => `${pitchNames[pitch % 12]}${Math.floor(pitch / 12) - 1}`).join(' ');
+  const instrument = { bass: 33, acoustic: 25, electric: 27 }[settings.instrument];
   return `\\tempo ${draft.bpm} \\track "${trackNames[track]}" \\staff {tabs} \\instrument ${instrument} \\tuning (${tuning}) . ${bars.join(' | ')}`;
 }
 

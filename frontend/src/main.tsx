@@ -2,6 +2,7 @@ import { ArrowDownRight, ArrowUpRight, FileAudio, Guitar, Plus, UploadSimple, Wa
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { request, stageNames, titleFor, trackNames, type Job, type Track } from './model';
+import { YouTubeInput, type Segment } from './YouTubeInput';
 import './styles.css';
 
 const Editor = lazy(() => import('./Editor').then(module => ({ default: module.Editor })));
@@ -14,6 +15,8 @@ interface Capabilities {
 
 function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const [file, setFile] = useState<File | null>(null);
+  const [source, setSource] = useState<'file' | 'youtube'>('file');
+  const [video, setVideo] = useState<{ url: string; segment: Segment } | null>(null);
   const [track, setTrack] = useState<Track>('guitar');
   const [separate, setSeparate] = useState(false);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
@@ -44,14 +47,24 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
 
   const send = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!file) return;
+    if ((source === 'file' && !file) || (source === 'youtube' && !video)) return;
     const form = new FormData(event.currentTarget);
-    form.set('audio', file);
     form.set('separate', String(canSeparate && separate));
     if (!form.get('bpm')) form.delete('bpm');
     setSending(true);
     setError('');
-    try { onJob(await request<Job>('/jobs', { method: 'POST', body: form })); }
+    try {
+      if (source === 'youtube' && video) {
+        onJob(await request<Job>('/youtube/jobs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: video.url, ...video.segment, track,
+            separate: canSeparate && separate, bpm: form.get('bpm') ? Number(form.get('bpm')) : null }),
+        }));
+      } else if (file) {
+        form.set('audio', file);
+        onJob(await request<Job>('/jobs', { method: 'POST', body: form }));
+      }
+    }
     catch (reason) { setError((reason as Error).message); }
     finally { setSending(false); }
   };
@@ -65,6 +78,13 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
     </div>
     <form className="setup" onSubmit={send} aria-label="Nueva transcripción">
       <div className="setup-header"><h2>Nueva transcripción</h2><ArrowDownRight size={20} /></div>
+      <div className="source-options" aria-label="Origen del audio">
+        <button className="toolbar-button" type="button" aria-pressed={source === 'file'}
+          onClick={() => { setSource('file'); setError(''); }}>Archivo de audio</button>
+        <button className="toolbar-button" type="button" aria-pressed={source === 'youtube'}
+          onClick={() => { if (source !== 'youtube') setVideo(null); setSource('youtube'); setError(''); }}>YouTube</button>
+      </div>
+      {source === 'file' ? <>
       <input ref={input} type="file" id="audio-upload" className="visually-hidden" tabIndex={-1}
         accept=".mp3,.wav,audio/mpeg,audio/wav" aria-label="Archivo de audio"
         onChange={event => {
@@ -79,6 +99,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
         <strong>{file ? file.name : 'Elige o arrastra un audio'}</strong>
         <small>{file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB · Cambiar archivo` : 'MP3 o WAV · Hasta 100 MB y 10 min'}</small>
       </button>
+      </> : <YouTubeInput onSelection={setVideo} onManual={() => { setSource('file'); setError(''); }} />}
       <div className="setup-options">
         <label>Instrumento<select name="track" value={track} onChange={event => setTrack(event.target.value as Track)}>
           {Object.entries(trackNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
@@ -91,7 +112,11 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
       {capabilities && <p className="provider-help">El audio se enviará a {capabilities.transcriber}
         {canSeparate && separate ? ` y ${capabilities.separator}` : ''}. Usa grabaciones que puedas compartir.</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
-      <button className="button primary submit" disabled={!file || sending || !capabilities}>{sending ? 'Subiendo audio…' : 'Crear tablatura'}<ArrowUpRight size={18} /></button>
+      {source === 'youtube' && error && <button className="text-button" type="button"
+        onClick={() => { setSource('file'); setError(''); }}>Usar archivo de audio</button>}
+      <button className="button primary submit" disabled={!(source === 'file' ? file : video) || sending || !capabilities}>
+        {sending ? (source === 'file' ? 'Subiendo audio…' : 'Solicitando importación…') : 'Crear tablatura'}<ArrowUpRight size={18} />
+      </button>
     </form>
   </section>;
 }
@@ -177,7 +202,9 @@ function App() {
               <p>El trabajo se ejecuta en segundo plano. Puedes volver a abrirlo desde el historial.</p>
             </>}
           </div>
-          <button className="button secondary" onClick={reset}>Volver al estudio</button>
+          <button className="button secondary" onClick={reset}>
+            {current.origin && current.status === 'failed' ? 'Subir audio manualmente' : 'Volver al estudio'}
+          </button>
         </section>}
       {jobs.length > 0 && <section className="history" aria-label="Historial">
         <h2>Transcripciones recientes</h2>
@@ -188,7 +215,7 @@ function App() {
         </button></li>)}</ul>
       </section>}
     </main>
-    <footer><span>Riffly</span><span>Transcripción musical con proveedores externos.</span></footer>
+    <footer><span>Riffly</span><a href="/privacidad.html">Privacidad y condiciones</a></footer>
   </>;
 }
 

@@ -105,3 +105,43 @@ def test_empty_isolated_track_falls_back_to_original_with_visible_warning(tmp_pa
         assert job["score"]["notes"]
         assert "audio original" in job["warning"]
         assert client.get(f"/api/jobs/{job['id']}/audio/isolated").status_code == 200
+
+
+def test_regeneration_reuses_original_detections_or_edited_draft_without_a_provider_call(tmp_path):
+    invocations = []
+
+    class CountedTranscriber(FixtureTranscriber):
+        def transcribe(self, audio, track, duration):
+            invocations.append(audio)
+            return Transcription([
+                Detection(start=0.1, end=0.3, pitch=38),
+                Detection(start=0.4, end=0.7, pitch=45, techniques=("palm_mute",)),
+            ], 124)
+
+    app = create_app(tmp_path, RemoteProviders(CountedTranscriber(), None))
+    with TestClient(app) as client:
+        response = client.post("/api/jobs", files={"audio": ("guitar.wav", fixture_audio(), "audio/wav")})
+        job = finish(client, response.json()["id"])
+        url = f"/api/jobs/{job['id']}"
+        assert job["has_detections"] is True
+        assert job["score"]["unplaced_notes"] == 1
+        settings = {"mode": "rhythm", "instrument": "acoustic", "tuning": [64, 59, 55, 50, 45, 38]}
+        regen = {"settings": settings, "source": "original", "revision": 0}
+        result = client.post(url + "/fingering", json=regen)
+        assert result.status_code == 200, result.text
+        score = result.json()
+        assert score["bpm"] == 124
+        assert score["unplaced_notes"] == 0
+        assert [(n["string"], n["fret"], n["start"], n["end"]) for n in score["notes"]] == [
+            (6, 0, .1, .3), (5, 0, .4, .7)]
+        assert score["notes"][1]["techniques"] == ["palm_mute"]
+        draft = score | {"notes": [score["notes"][1] | {"fret": 3}]}
+        moved = client.post(url + "/fingering", json=regen | {"source": "draft", "draft": draft}).json()
+        assert len(moved["notes"]) == 1
+        note = moved["notes"][0]
+        assert settings["tuning"][note["string"] - 1] + note["fret"] == 48
+        assert note["techniques"] == ["palm_mute"]
+        assert len(invocations) == 1
+        assert client.get(url).json()["revision"] == 0
+        client.patch(url + "/score", json=score | {"revision": 0}).raise_for_status()
+        assert client.post(url + "/fingering", json=regen).status_code == 409

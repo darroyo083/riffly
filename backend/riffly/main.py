@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 import os
 import shutil
@@ -5,19 +7,21 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Event, Thread
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field
+from pydantic import BaseModel, Field, TypeAdapter
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .jobs import Jobs
-from .music import Score, Track, tuning_for
-from .pipeline import AudioError, transcribe
+from .fingering import LINKS, matching_link
+from .music import Detection, FingeringSettings, Score, Track, default_fingering
+from .pipeline import AudioError, arrange_score, filter_role, transcribe
 from .providers import RemoteProviders
+from .youtube import ImportError as YouTubeError, YouTube, segment, video_id
 
 LOGGER = logging.getLogger(__name__)
 UPLOAD_LIMIT = 100 * 1024 * 1024
@@ -27,9 +31,57 @@ class Edit(Score):
     revision: int = Field(ge=0)
 
 
-def create_app(root: Path | None = None, providers: RemoteProviders | None = None) -> FastAPI:
+class Regenerate(BaseModel):
+    revision: int = Field(ge=0)
+    settings: FingeringSettings
+    source: Literal["original", "draft"] = "draft"
+    draft: Score | None = None
+
+
+class YouTubeLink(BaseModel):
+    url: str = Field(max_length=2048)
+
+
+class YouTubeRequest(YouTubeLink):
+    start: float | None = None
+    end: float | None = None
+    track: Track = "guitar"
+    separate: bool = False
+    bpm: int | None = Field(default=None, ge=40, le=240)
+
+
+DETECTIONS = TypeAdapter(list[Detection])
+
+
+def check_instrument(settings: FingeringSettings, track: Track):
+    if (settings.instrument == "bass") != (track == "bass"):
+        raise HTTPException(422, "La digitación debe usar la misma familia de instrumento que la transcripción.")
+
+
+def validated_settings(job, score: Score) -> FingeringSettings:
+    saved = job["score"].get("fingering")
+    settings = score.fingering or (FingeringSettings.model_validate(saved) if saved else default_fingering(job["track"]))
+    check_instrument(settings, job["track"])
+    next_on_string = {}
+    for note in sorted(score.notes, key=lambda note: note.start, reverse=True):
+        if note.string > len(settings.tuning) or note.end > job["duration"] + 0.001:
+            raise HTTPException(422, "Hay notas fuera de la afinación o de la duración del audio.")
+        successor = next_on_string.get(note.string)
+        if successor and note.end > successor.start + 0.00001:
+            raise HTTPException(422, "Hay notas solapadas en una misma cuerda.")
+        for tech in LINKS.intersection(note.techniques):
+            target = (successor.string, successor.fret) if successor and successor.start - note.end <= 0.6 else None
+            if not matching_link(tech, (note.string, note.fret), target):
+                raise HTTPException(422, "Un ligado o slide debe conectar con la siguiente nota de la misma cuerda.")
+        next_on_string[note.string] = note
+    return settings
+
+
+def create_app(root: Path | None = None, providers: RemoteProviders | None = None,
+               youtube: YouTube | None = None) -> FastAPI:
     jobs = Jobs((root or Path(os.getenv("RIFFLY_DATA", ".data"))).resolve())
     providers = providers or RemoteProviders.from_env()
+    youtube = youtube or YouTube.from_env()
     stop, wake = Event(), Event()
 
     def consume():
@@ -41,17 +93,37 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                 continue
             job_id = job["id"]
             folder = jobs.root / job_id
+            source = folder / f"source{job['extension']}"
+            origin = job["origin"]
+            ready = False
             try:
-                duration, score, warning = transcribe(
-                    folder, folder / f"source{job['extension']}", job,
+                if origin:
+                    folder.mkdir(exist_ok=True)
+                    jobs.set_stage(job_id, "importing")
+                    youtube.prepare(origin, source)
+                    jobs.set_stage(job_id, "decoding")
+                duration, score, warning, detections = transcribe(
+                    folder, source, job,
                     lambda stage: jobs.set_stage(job_id, stage), providers,
                 )
-                jobs.set_stage(job_id, "ready", duration=duration, score=score.model_dump_json(), warning=warning)
-            except AudioError as error:
+                jobs.set_stage(job_id, "ready", duration=duration, score=score.model_dump_json(),
+                               warning=warning, detections=DETECTIONS.dump_json(detections).decode())
+                ready = True
+            except (AudioError, YouTubeError) as error:
                 jobs.set_stage(job_id, "failed", error=str(error))
             except Exception:
                 LOGGER.exception("Transcription failed for job %s", job_id)
                 jobs.set_stage(job_id, "failed", error="La transcripción falló. Revisa los registros del servidor.")
+            finally:
+                if origin:
+                    files = [source]
+                    if not ready:
+                        files.extend(folder / name for name in ("audio.wav", "guitar.wav", "bass.wav"))
+                    for path in files:
+                        try:
+                            path.unlink(missing_ok=True)
+                        except OSError:
+                            LOGGER.warning("Could not remove temporary file %s", path, exc_info=True)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -74,6 +146,11 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         if job is None:
             raise HTTPException(404, "La transcripción no existe.")
         return job
+
+    def check_separation(track: Track, separate: bool):
+        stem = "bass" if track == "bass" else "guitar"
+        if separate and (providers.separation is None or stem not in providers.separation.stems):
+            raise HTTPException(422, "El separador configurado no ofrece esta pista aislada.")
 
     @app.get("/api/health")
     def health():
@@ -104,9 +181,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(415, "Selecciona un archivo MP3 o WAV.")
         if audio.size is not None and not 0 < audio.size <= UPLOAD_LIMIT:
             raise HTTPException(413, "El archivo debe tener entre 1 byte y 100 MB.")
-        stem = "bass" if track == "bass" else "guitar"
-        if separate and (providers.separation is None or stem not in providers.separation.stems):
-            raise HTTPException(422, "El separador configurado no ofrece esta pista aislada.")
+        check_separation(track, separate)
         job_id = str(uuid4())
         folder = jobs.root / job_id
         folder.mkdir()
@@ -134,23 +209,73 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
     def status(job_id: UUID):
         return get_job(job_id)
 
+    @app.post("/api/youtube/resolve")
+    def resolve_youtube(link: YouTubeLink):
+        try:
+            return JSONResponse(youtube.resolve(video_id(link.url)), headers={"Cache-Control": "no-store"})
+        except YouTubeError as error:
+            raise HTTPException(error.status, str(error)) from error
+
+    @app.post("/api/youtube/jobs", status_code=202)
+    def submit_youtube(link: YouTubeRequest):
+        check_separation(link.track, link.separate)
+        try:
+            identifier = video_id(link.url)
+            source = youtube.source_for(identifier)
+            metadata = youtube.resolve(identifier)
+            start, end = segment(min(source.duration, metadata["duration"] or source.duration),
+                                 link.start, link.end)
+            asset = source.identity
+        except YouTubeError as error:
+            raise HTTPException(error.status, str(error)) from error
+        origin = {"video_id": identifier, "start": start, "end": end, "asset": asset,
+                  "credit": source.credit, "license_url": source.license_url}
+        services = [providers.transcription, providers.separation if link.separate else None]
+        provider_key = [(provider.name, getattr(provider, "base", "")) if provider else None
+                        for provider in services]
+        extension = source.input_extension(start, end)
+        identity = [identifier, asset, start, end, extension, link.track, link.separate, link.bpm, provider_key]
+        cache_key = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+        job = jobs.create_import({
+            "id": str(uuid4()), "name": source.name, "extension": extension,
+            "track": link.track, "separate": link.separate, "bpm": link.bpm or 0, "created": time.time(),
+            "origin": json.dumps(origin), "cache_key": cache_key,
+        })
+        if not job["reused"]:
+            wake.set()
+        return job
+
     @app.patch("/api/jobs/{job_id}/score")
     def save_score(job_id: UUID, edit: Edit):
         job = get_job(job_id)
         if job["status"] != "ready":
             raise HTTPException(409, "La transcripción todavía no está lista.")
-        strings = len(tuning_for(job["track"]))
-        ends = {}
-        for note in sorted(edit.notes, key=lambda note: note.start):
-            if note.string > strings or note.end > job["duration"] + 0.001:
-                raise HTTPException(422, "Hay notas fuera de la afinación o de la duración del audio.")
-            if note.start < ends.get(note.string, 0) - 0.00001:
-                raise HTTPException(422, "Hay notas solapadas en una misma cuerda.")
-            ends[note.string] = note.end
-        score = Score(bpm=edit.bpm, notes=edit.notes)
+        settings = validated_settings(job, edit)
+        score = Score.model_validate(edit.model_dump(exclude={"revision"}) | {"fingering": settings})
         if updated := jobs.save(str(job_id), edit.revision, score):
             return updated
         raise HTTPException(409, "La tablatura cambió. Vuelve a abrirla antes de guardar.")
+
+    @app.post("/api/jobs/{job_id}/fingering", response_model=Score)
+    def regenerate(job_id: UUID, change: Regenerate):
+        job = get_job(job_id)
+        if job["status"] != "ready" or change.revision != job["revision"]:
+            raise HTTPException(409, "La tablatura cambió o todavía se está procesando.")
+        check_instrument(change.settings, job["track"])
+        draft = change.draft or Score.model_validate(job["score"])
+        if change.source == "original":
+            raw = jobs.detections(str(job_id))
+            if raw is None:
+                raise HTTPException(409, "Esta tablatura antigua solo conserva el borrador.")
+            events = filter_role(DETECTIONS.validate_json(raw), job["track"])
+        else:
+            previous = validated_settings(job, draft)
+            events = [
+                Detection(start=note.start, end=note.end, bend=note.bend, confidence=note.confidence,
+                          techniques=note.techniques, pitch=previous.tuning[note.string - 1] + note.fret)
+                for note in draft.notes
+            ]
+        return arrange_score(events, draft.bpm, change.settings)
 
     @app.get("/api/jobs/{job_id}/audio/{source}")
     def audio(job_id: UUID, source: str):

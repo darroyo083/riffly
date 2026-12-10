@@ -8,7 +8,7 @@ Riffly convierte grabaciones en borradores editables de tablatura de guitarra y 
 docker compose up --build -d
 ```
 
-Abre [Riffly](http://127.0.0.1:8000), selecciona un MP3 o WAV y el instrumento. Activa el aislamiento si quieres escuchar la pista separada. Puedes definir el tempo al subir el archivo o corregirlo al editar. Riffly admite hasta 100 MiB y 10 minutos por archivo. El proveedor puede imponer un límite inferior.
+Abre [Riffly](http://127.0.0.1:8000), selecciona un MP3 o WAV o pega un enlace de YouTube con copia autorizada en el catálogo, y elige el instrumento. Activa el aislamiento si quieres escuchar la pista separada. Puedes definir el tempo al subir el archivo o corregirlo al editar. Riffly admite hasta 100 MiB y 10 minutos por archivo. El proveedor puede imponer un límite inferior. [Importación desde YouTube](docs/youtube.md)
 
 El repositorio de GitHub es privado. El código de Riffly tiene licencia MIT y el contenedor distribuye alphaTab y Bravura con sus avisos respectivos. Las condiciones de los modelos alojados, los archivos de audio y los servicios externos se aplican por separado. [Licencia de Riffly](LICENSE) · [Código y licencia de alphaTab](https://github.com/CoderLine/alphaTab) · [Bravura](https://github.com/steinbergmedia/bravura)
 
@@ -16,9 +16,11 @@ El repositorio de GitHub es privado. El código de Riffly tiene licencia MIT y e
 
 ```mermaid
 flowchart LR
-  React["React / TypeScript / alphaTab"] -->|"MP3, WAV, estado y ediciones"| API["FastAPI"]
+  React["React / TypeScript / alphaTab"] -->|"Archivos, enlaces, estado y ediciones"| API["FastAPI"]
+  API -->|"Metadatos públicos"| YouTube["YouTube"]
   API --> Store["SQLite y archivos persistentes"]
   Store --> Worker["Un trabajo de fondo a la vez"]
+  Worker -->|"Copia autorizada"| Audio["Catálogo de audio"]
   Worker -->|"Opcional: pista WAV"| Demucs["Demucs alojado"]
   Worker -->|"Notas y tempo"| MuScriptor["Transcriptor alojado"]
   Worker -->|"Digitación y borrador"| Store
@@ -28,7 +30,7 @@ flowchart LR
 
 - **API y almacenamiento**. FastAPI guarda la entrada y devuelve un ID. SQLite persiste la cola, el progreso, el tempo y las revisiones. El trabajador reanuda trabajos interrumpidos al arrancar. La escritura de revisiones detecta ediciones concurrentes. El servidor entrega el audio con peticiones parciales.
 - **Procesamiento**. FFmpeg valida y prepara el audio para reproducción. El separador remoto devuelve el WAV elegido. MuScriptor devuelve eventos con el tiempo en segundos y la cuadrícula rítmica. Riffly conserva los tiempos de origen y usa el BPM recibido para la rejilla, ya que el MIDI de exportación del proveedor puede desplazar el origen al ajustar compases.
-- **Tablatura**. Un asignador determinista elige cuerdas y trastes. La interfaz agrupa notas, convierte el borrador a una rejilla de fusas en 4/4 y usa alphaTab para dibujar, sincronizar el cursor y exportar. Los cambios se guardan en la base de datos. Para exportar basta el borrador abierto.
+- **Tablatura**. La búsqueda en haz escoge cuerdas y trastes por frase. La interfaz convierte el borrador a una rejilla con resolución de semifusas y usa alphaTab para dibujar, sincronizar el cursor y exportar. Puedes elegir cinco modos y cambiar de afinación a partir de las notas guardadas, sin volver a enviar el audio. Los cambios se guardan en la base de datos. Para exportar basta el borrador abierto. [Diseño y benchmarks de digitación](docs/digitacion.md)
 
 ### Proveedores
 
@@ -60,7 +62,7 @@ docker compose logs -f riffly
 
 Las pruebas unitarias e integración usan una respuesta controlada para comprobar errores, persistencia y el contrato HTTP. Las pruebas Playwright suben WAV y MP3 reales y dependen de la disponibilidad de los proveedores.
 
-Resultado de la validación del MVP: 10 pruebas unitarias y de integración y 2 pruebas Playwright aprobadas. En Chromium se verificaron la sincronización, la edición persistente, la exportación GP7 y MIDI y el cambio a la pista aislada en vista móvil.
+La batería cubre el contrato HTTP, los casos de digitación, el caché y las restricciones de YouTube. Playwright prueba las exportaciones GP7 y MIDI, la edición con sincronización, la pista aislada en vista móvil y dos vídeos reales con copia autorizada. Las pruebas en vivo dependen de la disponibilidad y cuotas de los proveedores.
 
 ```sh
 python -m venv .venv
@@ -78,6 +80,4 @@ npm test
 
 Para desarrollo sin Docker, usa Python 3.12, Node 24, FFmpeg y la instalación anterior. Desde la raíz ejecuta `python -m uvicorn backend.riffly.main:app --port 8000`. Ejecuta `npm run dev` en `frontend/` para abrir Vite, que redirige `/api` al backend.
 
-El [informe de investigación y pruebas](docs/evaluacion.md) incluye licencias, tarifas, condiciones de las APIs, método y métricas. La transcripción produce un borrador. Una misma altura se toca en diferentes cuerdas, las duraciones pueden alargarse, el tempo puede salir a la mitad y una pista aislada puede perder notas. Las opciones principal y rítmica aplican heurísticas sobre la guitarra. Los bends se pueden editar y exportar. En las pruebas de audio, el motor predeterminado no recuperó los dos bends de referencia.
-
-En los dos fragmentos reales de GuitarSet, el F1 de notas fue 0,87 y 0,84 y la digitación coincidió en alrededor del 39 % de las notas acertadas. Un MP3 sintético de 178,5 s se transcribió en 24,05 s sin aislamiento. El contenedor alcanzó un pico de 107,68 MiB y acumuló 2,24 s de CPU con la inferencia remota.
+La transcripción produce un borrador. Una misma altura se toca en diferentes cuerdas, las duraciones pueden alargarse, el tempo puede salir a la mitad y una pista aislada puede perder notas. Las opciones principal y rítmica aplican heurísticas sobre la guitarra. El editor permite añadir y exportar técnicas. La detección automática depende de las señales del proveedor. [Investigación y validación del MVP](docs/evaluacion.md)

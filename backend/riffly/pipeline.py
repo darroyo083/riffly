@@ -2,7 +2,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .music import Detection, Score, Track, allocate_frets, tuning_for
+from .fingering import finger_notes
+from .music import Detection, FingeringSettings, Score, Track, default_fingering
 from .providers import ProviderError, RemoteProviders
 
 MAX_SECONDS = 600
@@ -53,10 +54,18 @@ def filter_role(events: list[Detection], track: Track) -> list[Detection]:
             if len(group) > 1 or event.pitch <= 59]
 
 
+def arrange_score(events: list[Detection], bpm: int, settings: FingeringSettings) -> Score:
+    arrangement = finger_notes(events, settings)
+    return Score(bpm=bpm, notes=arrangement.notes, fingering=settings,
+                 unplaced_notes=arrangement.unplaced_notes, unplaced_techniques=arrangement.unplaced_techniques)
+
+
 def transcribe(folder: Path, source: Path, job: dict, progress,
-               providers: RemoteProviders | None = None) -> tuple[float, Score, str | None]:
+               providers: RemoteProviders | None = None) -> tuple[float, Score, str | None, list[Detection]]:
     providers = providers or RemoteProviders.from_env()
     duration = decode(source, folder / "audio.wav")
+    if (origin := job.get("origin")) and abs(duration - (origin["end"] - origin["start"])) > 0.1:
+        raise AudioError("La duración de la copia no coincide con la fuente registrada.")
     target = source
     remote_stem = folder / "remote-stem"
     try:
@@ -78,6 +87,6 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
     finally:
         remote_stem.unlink(missing_ok=True)
     progress("arranging")
-    return duration, Score(bpm=job["bpm"] or result.bpm or 120, notes=allocate_frets(
-        filter_role(result.notes, job["track"]), tuning_for(job["track"])
-    )), warning
+    score = arrange_score(filter_role(result.notes, job["track"]), job["bpm"] or result.bpm or 120,
+                          default_fingering(job["track"]))
+    return duration, score, warning, result.notes
