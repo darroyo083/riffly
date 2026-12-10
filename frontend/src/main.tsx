@@ -1,0 +1,195 @@
+import { ArrowDownRight, ArrowUpRight, FileAudio, Guitar, Plus, UploadSimple, Waveform } from '@phosphor-icons/react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { createRoot } from 'react-dom/client';
+import { request, stageNames, titleFor, trackNames, type Job, type Track } from './model';
+import './styles.css';
+
+const Editor = lazy(() => import('./Editor').then(module => ({ default: module.Editor })));
+
+interface Capabilities {
+  transcriber: string;
+  separator: string | null;
+  isolated_stems: ('guitar' | 'bass')[];
+}
+
+function Upload({ onJob }: { onJob: (job: Job) => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [track, setTrack] = useState<Track>('guitar');
+  const [separate, setSeparate] = useState(false);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const [sending, setSending] = useState(false);
+  const [hovering, setHovering] = useState(false);
+  const [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const canSeparate = capabilities?.isolated_stems.includes(track === 'bass' ? 'bass' : 'guitar') ?? false;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Capabilities>('/capabilities', { signal: controller.signal }).then(setCapabilities).catch(reason => {
+      if (!controller.signal.aborted) setError(reason.message);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const choose = (selected?: File) => {
+    setError('');
+    if (!selected) return;
+    if (!/\.(mp3|wav)$/i.test(selected.name) || selected.size > 100 * 1024 * 1024 || !selected.size) {
+      setError('Selecciona un MP3 o WAV válido de hasta 100 MB.');
+      setFile(null);
+      return;
+    }
+    setFile(selected);
+  };
+
+  const send = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!file) return;
+    const form = new FormData(event.currentTarget);
+    form.set('audio', file);
+    form.set('separate', String(canSeparate && separate));
+    if (!form.get('bpm')) form.delete('bpm');
+    setSending(true);
+    setError('');
+    try { onJob(await request<Job>('/jobs', { method: 'POST', body: form })); }
+    catch (reason) { setError((reason as Error).message); }
+    finally { setSending(false); }
+  };
+
+  return <section className="upload-page">
+    <div className="intro">
+      <p className="eyebrow"><Waveform size={19} /> Estudio de transcripción</p>
+      <h1>Del audio a la<br className="intro-break" /> tablatura.</h1>
+      <p>Extrae la guitarra o el bajo de una grabación. Corrige el borrador y practícalo mientras escuchas el audio original.</p>
+      <div className="intro-graphic" aria-hidden="true"><i /><i /><i /><i /><i /><i /></div>
+    </div>
+    <form className="setup" onSubmit={send} aria-label="Nueva transcripción">
+      <div className="setup-header"><h2>Nueva transcripción</h2><ArrowDownRight size={20} /></div>
+      <input ref={input} type="file" id="audio-upload" className="visually-hidden" tabIndex={-1}
+        accept=".mp3,.wav,audio/mpeg,audio/wav" aria-label="Archivo de audio"
+        onChange={event => {
+          choose(event.target.files?.[0]);
+          event.target.value = '';
+        }} />
+      <button className={hovering ? 'drop hovering' : 'drop'} type="button" onClick={() => input.current?.click()}
+        onDragOver={event => { event.preventDefault(); setHovering(true); }}
+        onDragLeave={() => setHovering(false)}
+        onDrop={event => { event.preventDefault(); setHovering(false); choose(event.dataTransfer.files[0]); }}>
+        <span className="drop-icon">{file ? <FileAudio size={25} /> : <UploadSimple size={25} />}</span>
+        <strong>{file ? file.name : 'Elige o arrastra un audio'}</strong>
+        <small>{file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB · Cambiar archivo` : 'MP3 o WAV · Hasta 100 MB y 10 min'}</small>
+      </button>
+      <div className="setup-options">
+        <label>Instrumento<select name="track" value={track} onChange={event => setTrack(event.target.value as Track)}>
+          {Object.entries(trackNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select></label>
+        <label>Tempo de la tablatura<input name="bpm" type="number" min="40" max="240" placeholder="Automático" /></label>
+      </div>
+      {(track === 'lead' || track === 'rhythm') && <p className="role-help">El resultado es una estimación a partir de la pista de guitarra.</p>}
+      {canSeparate && <label className="check"><input type="checkbox" checked={separate}
+        onChange={event => setSeparate(event.target.checked)} /> Aislar el instrumento de la mezcla</label>}
+      {capabilities && <p className="provider-help">El audio se enviará a {capabilities.transcriber}
+        {canSeparate && separate ? ` y ${capabilities.separator}` : ''}. Usa grabaciones que puedas compartir.</p>}
+      {error && <p className="notice error" role="alert">{error}</p>}
+      <button className="button primary submit" disabled={!file || sending || !capabilities}>{sending ? 'Subiendo audio…' : 'Crear tablatura'}<ArrowUpRight size={18} /></button>
+    </form>
+  </section>;
+}
+
+function App() {
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [current, setCurrent] = useState<Job | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const navigation = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Job[]>('/jobs', { signal: controller.signal }).then(setJobs).catch(reason => {
+      if (!controller.signal.aborted) setError(reason.message);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const receive = (job: Job) => {
+    setCurrent(job);
+    setJobs(previous => [job, ...previous.filter(item => item.id !== job.id)].sort((a, b) => b.created - a.created));
+  };
+  const id = current?.id;
+  const running = current && current.status !== 'ready' && current.status !== 'failed';
+  useEffect(() => {
+    if (!id || !running) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const job = await request<Job>(`/jobs/${id}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        receive(job);
+        setError('');
+        if (job.status === 'ready' || job.status === 'failed') return;
+      } catch {
+        if (controller.signal.aborted) return;
+        setError('Se perdió la conexión. Volveremos a consultar el progreso.');
+      }
+      timer = window.setTimeout(() => void poll(), 900);
+    };
+    timer = window.setTimeout(() => void poll(), 400);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [id, running]);
+
+  const open = async (job: Job) => {
+    const token = ++navigation.current;
+    setLoading(true);
+    setError('');
+    try {
+      const selected = await request<Job>(`/jobs/${job.id}`);
+      if (token === navigation.current) receive(selected);
+    } catch (reason) {
+      if (token === navigation.current) setError((reason as Error).message);
+    } finally { if (token === navigation.current) setLoading(false); }
+  };
+  const reset = () => {
+    navigation.current += 1;
+    setLoading(false);
+    setCurrent(null);
+    setError('');
+  };
+
+  return <>
+    <header className="site-header"><div className="header-inner">
+      <button className="brand" onClick={reset} aria-label="Riffly, inicio"><Guitar size={25} weight="fill" /> Riffly<span>.</span></button>
+      <button className="button new-button" onClick={reset}><Plus size={19} /> Nueva transcripción</button>
+    </div></header>
+    <main>
+      {error && <p className="notice error" role="alert">{error}</p>}
+      {loading ? <p role="status" className="notice">Abriendo la transcripción…</p>
+        : !current ? <Upload onJob={receive} />
+        : current.status === 'ready' && current.score ? <Suspense fallback={<p role="status" className="notice">Cargando la tablatura…</p>}>
+          <Editor key={current.id} job={{ ...current, score: current.score }} onSave={receive} />
+        </Suspense>
+        : <section className="progress-view">
+          <p className="eyebrow">{trackNames[current.track]}</p>
+          <h1>{titleFor(current.name)}</h1>
+          <div className="progress-status" role="status"><h2>{stageNames[current.status]}</h2>
+            {current.error ? <p>{current.error}</p> : <>
+              <progress max={100} value={current.progress} aria-label="Progreso de transcripción" />
+              <p>El trabajo se ejecuta en segundo plano. Puedes volver a abrirlo desde el historial.</p>
+            </>}
+          </div>
+          <button className="button secondary" onClick={reset}>Volver al estudio</button>
+        </section>}
+      {jobs.length > 0 && <section className="history" aria-label="Historial">
+        <h2>Transcripciones recientes</h2>
+        <ul>{jobs.map(job => <li key={job.id}><button onClick={() => void open(job)} aria-current={job.id === id ? 'true' : undefined}>
+          <FileAudio size={22} />
+          <span><strong>{titleFor(job.name)}</strong><small>{trackNames[job.track]}</small></span>
+          <span className="history-stage">{stageNames[job.status]}</span><ArrowUpRight size={18} />
+        </button></li>)}</ul>
+      </section>}
+    </main>
+    <footer><span>Riffly</span><span>Transcripción musical con proveedores externos.</span></footer>
+  </>;
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

@@ -1,0 +1,107 @@
+import io
+import shutil
+import time
+import wave
+
+from fastapi.testclient import TestClient
+
+from backend.riffly.main import create_app
+from backend.riffly.music import Detection
+from backend.riffly.providers import RemoteProviders, Transcription
+
+
+class FixtureTranscriber:
+    name = "Fixture de prueba"
+
+    def transcribe(self, audio, track, duration):
+        assert audio.is_file()
+        return Transcription([Detection(start=0.1, end=0.4, pitch=40, confidence=1)], 98)
+
+
+class FixtureSeparator:
+    name = "Fixture de separación"
+    stems = ("bass",)
+
+    def separate(self, audio, stem, destination):
+        assert stem == "bass"
+        shutil.copyfile(audio, destination)
+
+
+def fixture_audio():
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\x00\x00" * 8000)
+    return buffer.getvalue()
+
+
+def finish(client, job_id):
+    for _ in range(160):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in {"ready", "failed"}:
+            return job
+        time.sleep(0.05)
+    raise AssertionError("El trabajo no terminó dentro del tiempo de la prueba")
+
+
+def test_submit_process_edit_range_and_restart(tmp_path):
+    app = create_app(tmp_path, RemoteProviders(FixtureTranscriber(), FixtureSeparator()))
+    with TestClient(app) as client:
+        response = client.post("/api/jobs", files={"audio": ("bass.wav", fixture_audio(), "audio/wav")},
+                               data={"track": "bass", "separate": "true"})
+        assert response.status_code == 202
+        job_id = response.json()["id"]
+        job = finish(client, job_id)
+        assert job["status"] == "ready", job.get("error")
+        assert job["progress"] == 100
+        assert job["score"]["bpm"] == 98
+        response = client.get(f"/api/jobs/{job_id}/audio/isolated", headers={"Range": "bytes=0-31"})
+        assert response.status_code == 206
+        assert response.content.startswith(b"RIFF")
+        edit = {"revision": 0, "bpm": 110, "notes": [job["score"]["notes"][0] | {"fret": 3}]}
+        assert client.patch(f"/api/jobs/{job_id}/score", json=edit).status_code == 200
+        assert client.patch(f"/api/jobs/{job_id}/score", json=edit).status_code == 409
+        rejected = {"revision": 1, "bpm": 110, "notes": edit["notes"] * 2}
+        assert client.patch(f"/api/jobs/{job_id}/score", json=rejected).status_code == 422
+    with TestClient(app) as restarted:
+        persisted = restarted.get(f"/api/jobs/{job_id}").json()
+        assert persisted["revision"] == 1
+        assert persisted["score"]["notes"][0]["fret"] == 3
+
+
+def test_rejects_unsupported_track_and_bad_wav(tmp_path):
+    app = create_app(tmp_path, RemoteProviders(FixtureTranscriber(), FixtureSeparator()))
+    with TestClient(app) as client:
+        assert client.post("/api/jobs", files={"audio": ("a.zip", b"data")}).status_code == 415
+        request = {"audio": ("a.wav", b"not a wav")}
+        assert client.post("/api/jobs", files=request, data={"track": "guitar", "separate": "true"}).status_code == 422
+        queued = client.post("/api/jobs", files=request).json()
+        job = finish(client, queued["id"])
+        assert job["status"] == "failed"
+        assert client.get(f"/api/jobs/{queued['id']}/audio/original").status_code == 404
+
+
+def test_empty_isolated_track_falls_back_to_original_with_visible_warning(tmp_path):
+    class GuitarSeparator(FixtureSeparator):
+        stems = ("guitar",)
+
+        def separate(self, audio, stem, destination):
+            shutil.copyfile(audio, destination)
+
+    class RetryTranscriber(FixtureTranscriber):
+        def transcribe(self, audio, track, duration):
+            if audio.name == "guitar.wav":
+                return Transcription([], None)
+            return super().transcribe(audio, track, duration)
+
+    app = create_app(tmp_path, RemoteProviders(RetryTranscriber(), GuitarSeparator()))
+    with TestClient(app) as client:
+        initial = client.post("/api/jobs", files={"audio": ("guitar.wav", fixture_audio(), "audio/wav")},
+                              data={"separate": "true"}).json()
+        job = finish(client, initial["id"])
+        assert job["status"] == "ready"
+        assert job["score"]["notes"]
+        assert "audio original" in job["warning"]
+        assert client.get(f"/api/jobs/{job['id']}/audio/isolated").status_code == 200

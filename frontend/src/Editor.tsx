@@ -1,0 +1,158 @@
+import { DownloadSimple, FloppyDisk, Plus, Trash } from '@phosphor-icons/react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { request, timecode, titleFor, trackNames, type Draft, type Job, type Note } from './model';
+import { exportScore, parseScore } from './notation';
+import { ScoreView } from './ScoreView';
+import { Transport } from './Transport';
+
+const pageSize = 25;
+
+export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (job: Job) => void }) {
+  const [draft, setDraft] = useState(job.score);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [page, setPage] = useState(0);
+  const [edit, setEdit] = useState<{ index: number; note: Note } | null>(null);
+  const audio = useRef<HTMLAudioElement>(null);
+  const title = titleFor(job.name);
+  const duration = job.duration ?? 0;
+  const strings = job.track === 'bass' ? 4 : 6;
+  const parsed = useMemo(() => {
+    try { return { score: parseScore(draft, job.track, duration, title), failed: false }; }
+    catch { return { score: null, failed: true }; }
+  }, [draft, duration, job.track, title]);
+  const update = (score: Draft) => {
+    setDraft(score);
+    setDirty(true);
+    setNotice('');
+  };
+
+  const updateEditedNote = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!edit) return;
+    const { note, index } = edit;
+    if (note.end <= note.start) {
+      setError('El final de la nota debe estar después del inicio.');
+      return;
+    }
+    if (draft.notes.some((item, position) => position !== index &&
+      item.string === note.string && item.start < note.end && note.start < item.end)) {
+      setError('Ya hay una nota en esa cuerda durante ese intervalo.');
+      return;
+    }
+    const notes = [...draft.notes];
+    if (index < 0) notes.push(note);
+    else notes[index] = note;
+    notes.sort((a, b) => a.start - b.start || a.string - b.string);
+    update({ ...draft, notes });
+    setPage(Math.floor(notes.indexOf(note) / pageSize));
+    setEdit(null);
+    setError('');
+  };
+
+  const save = async () => {
+    setError('');
+    setSaving(true);
+    try {
+      const saved = await request<Job>(`/jobs/${job.id}/score`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...draft, revision: job.revision }),
+      });
+      onSave(saved);
+      setDirty(false);
+      setNotice('Cambios guardados.');
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setSaving(false); }
+  };
+
+  const download = (format: 'gp' | 'mid') => {
+    if (!parsed.score) return;
+    try {
+      const bytes = Uint8Array.from(exportScore(parsed.score, format));
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${title}.${format}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setError('No se pudo exportar la tablatura.'); }
+  };
+
+  return <>
+    <header className="workspace-heading">
+      <div><p className="eyebrow">{trackNames[job.track]}</p><h1>{title}</h1>
+        <p className="workspace-meta">{draft.notes.length} notas · {timecode(duration)} · {draft.bpm} BPM</p></div>
+      <div className="export-actions">
+        <button className="button secondary" onClick={() => download('mid')} disabled={!parsed.score || !draft.notes.length}><DownloadSimple /> MIDI</button>
+        <button className="button primary" onClick={() => download('gp')} disabled={!parsed.score || !draft.notes.length}><DownloadSimple /> Guitar Pro</button>
+      </div>
+    </header>
+    <Transport job={job} audio={audio} onError={setError} />
+    {job.warning && <p className="notice" role="status">{job.warning}</p>}
+    {error && <p className="notice error" role="alert">{error}</p>}
+    {parsed.failed && <p className="notice error" role="alert">La notación no pudo construirse a partir del borrador.</p>}
+    {!draft.notes.length && <p className="notice">No se detectaron notas para esta pista. Puedes añadirlas o probar otra configuración.</p>}
+    {parsed.score && <ScoreView score={parsed.score} audio={audio} onError={setError} />}
+    <section className="editor" aria-label="Edición de tablatura">
+      <div className="editor-heading">
+        <div><h2>Editar tablatura</h2><p>Corrige el ritmo, la digitación y los bends del borrador.</p></div>
+        <div className="editor-actions">
+          <label className="compact">BPM <input type="number" aria-label="Tempo en BPM" min="40" max="240"
+            defaultValue={draft.bpm} onBlur={event => {
+              const next = Number(event.currentTarget.value);
+              if (Number.isInteger(next) && next >= 40 && next <= 240) update({ ...draft, bpm: next });
+              else event.currentTarget.value = String(draft.bpm);
+            }} /></label>
+          <button className="button secondary" disabled={saving} onClick={() => {
+            const start = Math.min(Math.max(0, duration - 0.1), audio.current?.currentTime ?? 0);
+            setEdit({ index: -1, note: { start, end: Math.min(start + 0.25, duration), string: 1, fret: 0, bend: 0, confidence: 1 } });
+          }}><Plus /> Añadir nota</button>
+          <button className="button primary" disabled={!dirty || saving} onClick={() => void save()}><FloppyDisk /> Guardar</button>
+        </div>
+      </div>
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {edit && <form className="note-form" onSubmit={updateEditedNote}>
+        {([
+          ['start', 'Inicio (s)', 0, duration, 'any'],
+          ['end', 'Final (s)', 0, duration, 'any'],
+          ['string', 'Cuerda', 1, strings, 1],
+          ['fret', 'Traste', 0, 24, 1],
+          ['bend', 'Bend (semitonos)', 0, 4, 1],
+        ] as const).map(([field, label, min, max, step]) => <label key={field}>{label}
+          <input required type="number" min={min} max={max} step={step} defaultValue={edit.note[field]}
+            key={`${edit.index}-${field}`} onChange={event => {
+              const value = Number(event.target.value);
+              setEdit(current => current && ({ ...current, note: { ...current.note, [field]: value } }));
+            }} />
+        </label>)}
+        <button className="button primary" type="submit">Aplicar nota</button>
+        <button className="button secondary" type="button" onClick={() => setEdit(null)}>Cancelar</button>
+      </form>}
+      {draft.notes.length > 0 && <div className="note-list">
+        <table><thead><tr><th>Inicio</th><th>Duración</th><th>Cuerda</th><th>Traste</th><th>Bend</th><th>Acciones</th></tr></thead>
+          <tbody>{draft.notes.slice(page * pageSize, (page + 1) * pageSize).map((note, row) => {
+            const index = page * pageSize + row;
+            return <tr key={index}><td><button className="text-button tabular" aria-label={`Ir a ${note.start.toFixed(2)} segundos`}
+              onClick={() => { if (audio.current) audio.current.currentTime = note.start; }}>{note.start.toFixed(2)} s</button></td>
+              <td className="tabular">{(note.end - note.start).toFixed(2)} s</td><td>{note.string}</td><td>{note.fret}</td><td>{note.bend || '—'}</td>
+              <td><button className="text-button" disabled={saving} onClick={() => setEdit({ index, note })}>Editar</button>
+                <button className="icon-button" disabled={saving} aria-label={`Eliminar nota ${index + 1}`} onClick={() => {
+                  const notes = draft.notes.filter((_, position) => position !== index);
+                  update({ ...draft, notes });
+                  setPage(Math.min(page, Math.max(0, Math.ceil(notes.length / pageSize) - 1)));
+                  setEdit(null);
+                }}><Trash size={16} /></button></td></tr>;
+          })}</tbody></table>
+        {draft.notes.length > pageSize && <nav className="pagination" aria-label="Páginas de notas">
+          <button className="button secondary" disabled={!page} onClick={() => setPage(page - 1)}>Anterior</button>
+          <span>{page + 1} / {Math.ceil(draft.notes.length / pageSize)}</span>
+          <button className="button secondary" disabled={(page + 1) * pageSize >= draft.notes.length}
+            onClick={() => setPage(page + 1)}>Siguiente</button>
+        </nav>}
+      </div>}
+    </section>
+  </>;
+}

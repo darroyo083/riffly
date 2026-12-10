@@ -1,0 +1,95 @@
+import { AlphaTabApi, PlayerMode, type model, type synth } from '@coderline/alphatab';
+import { useEffect, useRef, type RefObject } from 'react';
+
+interface Props {
+  score: model.Score;
+  audio: RefObject<HTMLAudioElement | null>;
+  onError: (message: string) => void;
+}
+
+export function ScoreView({ score, audio, onError }: Props) {
+  const mount = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const instance = useRef<AlphaTabApi | null>(null);
+
+  useEffect(() => {
+    const element = mount.current;
+    const media = audio.current;
+    if (!element || !media || !viewport.current) return;
+    const api = new AlphaTabApi(element, {
+      core: { fontDirectory: '/alphatab/font/', useWorkers: false },
+      player: {
+        playerMode: PlayerMode.EnabledExternalMedia,
+        enableCursor: true,
+        enableUserInteraction: true,
+        scrollElement: viewport.current,
+        scrollOffsetY: 12,
+      },
+      display: { scale: 0.9 },
+    });
+    instance.current = api;
+    const handler: synth.IExternalMediaHandler = {
+      get backingTrackDuration() { return Number.isFinite(media.duration) ? media.duration * 1000 : 0; },
+      get playbackRate() { return media.playbackRate; },
+      set playbackRate(value) { media.playbackRate = value; },
+      get masterVolume() { return media.volume; },
+      set masterVolume(value) { media.volume = value; },
+      seekTo(ms) {
+        const time = ms * media.playbackRate / 1000;
+        if (Number.isFinite(media.duration) && Math.abs(media.currentTime - time) > 0.05) {
+          media.currentTime = Math.min(media.duration, time);
+        }
+      },
+      play() {
+        if (media.paused) void media.play().catch(() => onError('No se pudo iniciar el audio.'));
+      },
+      pause() { media.pause(); },
+    };
+    const output = () => api.player?.output as synth.IExternalMediaSynthOutput | undefined;
+    const update = () => output()?.updatePosition(media.currentTime * 1000 / media.playbackRate);
+    const connect = () => {
+      const current = output();
+      if (current) current.handler = handler;
+      update();
+    };
+    let timer: number | undefined;
+    const started = () => {
+      api.play();
+      window.clearInterval(timer);
+      timer = window.setInterval(update, 45);
+    };
+    const stopped = () => {
+      api.pause();
+      window.clearInterval(timer);
+      update();
+    };
+    const rate = () => {
+      api.playbackSpeed = media.playbackRate;
+      update();
+    };
+    api.playerReady.on(connect);
+    api.renderFinished.on(connect);
+    api.error.on(() => onError('No se pudo dibujar la tablatura.'));
+    media.addEventListener('play', started);
+    media.addEventListener('pause', stopped);
+    media.addEventListener('ended', stopped);
+    media.addEventListener('seeked', update);
+    media.addEventListener('loadedmetadata', connect);
+    media.addEventListener('ratechange', rate);
+    return () => {
+      window.clearInterval(timer);
+      media.removeEventListener('play', started);
+      media.removeEventListener('pause', stopped);
+      media.removeEventListener('ended', stopped);
+      media.removeEventListener('seeked', update);
+      media.removeEventListener('loadedmetadata', connect);
+      media.removeEventListener('ratechange', rate);
+      instance.current = null;
+      api.destroy();
+    };
+  }, [audio, onError]);
+
+  useEffect(() => { instance.current?.renderScore(score); }, [score]);
+
+  return <div ref={viewport} className="score-scroll" aria-label="Tablatura de guitarra"><div ref={mount} /></div>;
+}
