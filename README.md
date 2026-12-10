@@ -34,14 +34,15 @@ flowchart LR
 
 ### Proveedores
 
-Los adaptadores viven en [`providers.py`](backend/riffly/providers.py). Cada transcriptor normaliza su respuesta a notas en segundos y un BPM opcional. El separador anuncia qué instrumentos puede aislar y entrega el audio de una pista. El navegador recibe esas capacidades desde `/api/capabilities`.
+Los adaptadores viven en [`providers.py`](backend/riffly/providers.py). Cada transcriptor normaliza su respuesta a notas en segundos y un BPM opcional. El separador anuncia qué instrumentos puede aislar y entrega el audio de una pista. El navegador recibe esas capacidades desde `/api/capabilities`. Véase la [comparativa y configuración de proveedores](docs/proveedores.md) y el [benchmark reproducible](docs/benchmark-proveedores.md).
 
 | Variable | Valores y comportamiento |
 |---|---|
-| `RIFFLY_TRANSCRIBER` | `muscriptor` por defecto. `dettato` como alternativa polifónica sin clasificación de instrumentos. |
+| `RIFFLY_TRANSCRIBER` | `muscriptor` por defecto; `dettato` (Gradio compatible), `mvsep` (Dettato), `mvsep-basic-pitch` y `basic-pitch-local` son opciones explícitas. |
 | `RIFFLY_MUSCRIPTOR_URL` | Endpoint base alternativo con `POST /transcribe` y eventos SSE compatibles con MuScriptor. |
 | `RIFFLY_MUSCRIPTOR_TOKEN` | Token Bearer del servidor, si el endpoint propio lo exige. |
-| `RIFFLY_SEPARATOR` | `demucs-six` por defecto para guitarra y bajo. `demucs-space` para el bajo con un Space de 4 pistas. `remote-stem` para un Gradio externo controlado por el operador. `none` para desactivar el aislamiento. |
+| `RIFFLY_SEPARATOR` | `demucs-six` por defecto para guitarra y bajo. `demucs-space` para el bajo con un Space de 4 pistas. `remote-stem` para un Gradio externo controlado por el operador; `mvsep` optativo para guitarra y bajo. `none` para desactivar el aislamiento. |
+| `RIFFLY_SEPARATOR_FALLBACKS`, `RIFFLY_TRANSCRIBER_FALLBACKS` | Listas ordenadas de IDs separados por comas. Si no queda separador viable, se usa la mezcla original con aviso. |
 | `RIFFLY_DEMUCS6_URL` | Endpoint compatible con `POST /api/separate` y `GET /api/track/{song}/{stem}`. |
 | `RIFFLY_STEM_URL` | URL HTTPS de Gradio para `remote-stem`, con endpoint `/separate`, entrada de archivo y nombre de pista, salida de archivo en la primera posición. |
 | `RIFFLY_DETTATO_URL`, `RIFFLY_DEMUCS_URL` | URLs alternativas de los respectivos Spaces. |
@@ -60,7 +61,7 @@ docker compose logs -f riffly
 
 ## Validación reproducible
 
-Las pruebas unitarias e integración usan una respuesta controlada para comprobar errores, persistencia y el contrato HTTP. Las pruebas Playwright suben WAV y MP3 reales y dependen de la disponibilidad de los proveedores.
+Las pruebas unitarias y de integración comprueban fallos, recuperación y el contrato HTTP con respuestas controladas. La prueba Playwright de gestión de trabajos utiliza un proveedor simulado; los escenarios de Playwright en vivo sí dependen de servicios externos.
 
 La batería cubre el contrato HTTP, los casos de digitación, el caché y las restricciones de YouTube. Playwright prueba las exportaciones GP7 y MIDI, la edición con sincronización, la pista aislada en vista móvil y dos vídeos reales con copia autorizada. Las pruebas en vivo dependen de la disponibilidad y cuotas de los proveedores.
 

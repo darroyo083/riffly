@@ -10,5 +10,6 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     baseURL: process.env.RIFFLY_TEST_URL ?? 'http://127.0.0.1:8087',
     trace: 'retain-on-failure',
+    launchOptions: { executablePath: process.env.RIFFLY_TEST_CHROMIUM },
   },
 });

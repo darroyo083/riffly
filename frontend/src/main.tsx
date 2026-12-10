@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, FileAudio, Guitar, Plus, UploadSimple, Waveform } from '@phosphor-icons/react';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { request, stageNames, titleFor, trackNames, type Job, type Track } from './model';
+import { request, stageNames, timecode, titleFor, trackNames, type Job, type Track } from './model';
 import { YouTubeInput, type Segment } from './YouTubeInput';
 import './styles.css';
 
@@ -9,8 +9,10 @@ const Editor = lazy(() => import('./Editor').then(module => ({ default: module.E
 
 interface Capabilities {
   transcriber: string;
+  transcribers?: string[];
   separator: string | null;
   isolated_stems: ('guitar' | 'bass')[];
+  separators?: Array<{ id: string; name: string; stems: string[] }>;
 }
 
 function Upload({ onJob }: { onJob: (job: Job) => void }) {
@@ -19,12 +21,16 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const [video, setVideo] = useState<{ url: string; segment: Segment } | null>(null);
   const [track, setTrack] = useState<Track>('guitar');
   const [separate, setSeparate] = useState(false);
+  const [provider, setProvider] = useState('auto');
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [sending, setSending] = useState(false);
   const [hovering, setHovering] = useState(false);
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
-  const canSeparate = capabilities?.isolated_stems.includes(track === 'bass' ? 'bass' : 'guitar') ?? false;
+  const stem = track === 'bass' ? 'bass' : 'guitar';
+  const canSeparate = capabilities?.isolated_stems.includes(stem) ?? false;
+  const separators = capabilities?.separators?.filter(item => item.stems.includes(stem)) ?? [];
+  const selectedProvider = canSeparate && separate && separators.some(item => item.id === provider) ? provider : 'auto';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -50,6 +56,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
     if ((source === 'file' && !file) || (source === 'youtube' && !video)) return;
     const form = new FormData(event.currentTarget);
     form.set('separate', String(canSeparate && separate));
+    if (selectedProvider !== 'auto') form.set('provider', selectedProvider);
     if (!form.get('bpm')) form.delete('bpm');
     setSending(true);
     setError('');
@@ -58,7 +65,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
         onJob(await request<Job>('/youtube/jobs', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url: video.url, ...video.segment, track,
-            separate: canSeparate && separate, bpm: form.get('bpm') ? Number(form.get('bpm')) : null }),
+            separate: canSeparate && separate, ...(selectedProvider !== 'auto' ? { provider: selectedProvider } : {}),
+            bpm: form.get('bpm') ? Number(form.get('bpm')) : null }),
         }));
       } else if (file) {
         form.set('audio', file);
@@ -109,8 +117,15 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
       {(track === 'lead' || track === 'rhythm') && <p className="role-help">El resultado es una estimación a partir de la pista de guitarra.</p>}
       {canSeparate && <label className="check"><input type="checkbox" checked={separate}
         onChange={event => setSeparate(event.target.checked)} /> Aislar el instrumento de la mezcla</label>}
-      {capabilities && <p className="provider-help">El audio se enviará a {capabilities.transcriber}
-        {canSeparate && separate ? ` y ${capabilities.separator}` : ''}. Usa grabaciones que puedas compartir.</p>}
+      {canSeparate && separate && separators.length > 0 && <div className="setup-options">
+        <label>Separador preferido<select value={selectedProvider} onChange={event => setProvider(event.target.value)}>
+          <option value="auto">Automático</option>
+          {separators.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+        </select></label>
+      </div>}
+      {capabilities && <p className="provider-help">El audio se enviará a {capabilities.transcriber} para detectar notas.
+        {capabilities.transcribers?.filter(name => name !== capabilities.transcriber).length ? ` Alternativas para notas: ${capabilities.transcribers.filter(name => name !== capabilities.transcriber).join(', ')}.` : ''}
+        {canSeparate && separate ? ` Separadores posibles: ${[...new Set(separators.map(item => item.name))].join(', ') || capabilities.separator}. Si falla uno, se puede probar otro o usar el original.` : ''} Usa grabaciones que puedas compartir.</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
       {source === 'youtube' && error && <button className="text-button" type="button"
         onClick={() => { setSource('file'); setError(''); }}>Usar archivo de audio</button>}
@@ -121,16 +136,47 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   </section>;
 }
 
+const PAGE_SIZE = 12;
+const active = (job: Job) => !['ready', 'failed', 'cancelled'].includes(job.status);
+interface HistoryPage { items: Job[]; next_offset: number | null; total: number }
+
+function JobDetails({ job }: { job: Job }) {
+  const details = job.provider_event;
+  return <p className="job-details">
+    {typeof job.elapsed === 'number' && <>Tiempo: {timecode(job.elapsed)}{details?.provider && ' · '}</>}
+    {details?.provider && <>Proveedor: {details.provider}</>}
+    {Boolean(job.provider_retries) && <> · Reintentos del proveedor: {job.provider_retries}</>}
+    {Boolean(job.retries) && <> · Reintentos del trabajo: {job.retries}</>}
+    {job.separator_used && details?.stage !== 'separating' && <> · Separador: {job.separator_used}</>}
+  </p>;
+}
+
 function App() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [current, setCurrent] = useState<Job | null>(null);
   const [loading, setLoading] = useState(false);
+  const [action, setAction] = useState('');
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [page, setPage] = useState(0);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [error, setError] = useState('');
   const navigation = useRef(0);
 
+  const fetchHistory = async (offset: number, signal?: AbortSignal) => {
+    const data = await request<HistoryPage | Job[]>(`/jobs?limit=${PAGE_SIZE}&offset=${offset}`, { signal });
+    if (signal?.aborted) return;
+    if (Array.isArray(data)) {
+      setJobs(data);
+      setNextOffset(null);
+    } else {
+      setJobs(data.items);
+      setNextOffset(data.next_offset);
+    }
+    setPage(offset);
+  };
   useEffect(() => {
     const controller = new AbortController();
-    request<Job[]>('/jobs', { signal: controller.signal }).then(setJobs).catch(reason => {
+    fetchHistory(0, controller.signal).catch(reason => {
       if (!controller.signal.aborted) setError(reason.message);
     });
     return () => controller.abort();
@@ -138,21 +184,25 @@ function App() {
 
   const receive = (job: Job) => {
     setCurrent(job);
-    setJobs(previous => [job, ...previous.filter(item => item.id !== job.id)].sort((a, b) => b.created - a.created));
+    setJobs(previous => {
+      if (previous.some(item => item.id === job.id)) return previous.map(item => item.id === job.id ? job : item);
+      return previous;
+    });
   };
   const id = current?.id;
-  const running = current && current.status !== 'ready' && current.status !== 'failed';
+  const running = current ? active(current) : false;
   useEffect(() => {
-    if (!id || !running) return;
+    if (!id || !running || loading || action) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    const token = navigation.current;
     const poll = async () => {
       try {
         const job = await request<Job>(`/jobs/${id}`, { signal: controller.signal });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || token !== navigation.current) return;
         receive(job);
         setError('');
-        if (job.status === 'ready' || job.status === 'failed') return;
+        if (!active(job)) return;
       } catch {
         if (controller.signal.aborted) return;
         setError('Se perdió la conexión. Volveremos a consultar el progreso.');
@@ -161,7 +211,7 @@ function App() {
     };
     timer = window.setTimeout(() => void poll(), 400);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [id, running]);
+  }, [id, running, loading, action]);
 
   const open = async (job: Job) => {
     const token = ++navigation.current;
@@ -181,6 +231,37 @@ function App() {
     setError('');
   };
 
+  const browseHistory = async (offset: number) => {
+    setHistoryBusy(true);
+    try { await fetchHistory(offset); }
+    catch (reason) { setError((reason as Error).message); }
+    finally { setHistoryBusy(false); }
+  };
+  const submitJob = (job: Job) => {
+    navigation.current += 1;
+    receive(job);
+    setJobs(previous => [job, ...previous.filter(item => item.id !== job.id)].slice(0, PAGE_SIZE));
+    void browseHistory(0);
+  };
+  const changeJob = async (job: Job, desired: 'cancel' | 'retry' | 'delete') => {
+    if (desired === 'delete' && !window.confirm(`¿Eliminar «${titleFor(job.name)}» y sus archivos?`)) return;
+    const token = navigation.current;
+    setAction(desired);
+    setError('');
+    try {
+      if (desired === 'delete') {
+        await request(`/jobs/${job.id}`, { method: 'DELETE' });
+        if (token === navigation.current && id === job.id) reset();
+        setJobs(previous => previous.filter(item => item.id !== job.id));
+        await browseHistory(jobs.length === 1 ? Math.max(0, page - PAGE_SIZE) : page);
+      } else {
+        const updated = await request<Job>(`/jobs/${job.id}/${desired}`, { method: 'POST' });
+        if (token === navigation.current) receive(updated);
+      }
+    } catch (reason) { if (token === navigation.current) setError((reason as Error).message); }
+    finally { setAction(''); }
+  };
+
   return <>
     <header className="site-header"><div className="header-inner">
       <button className="brand" onClick={reset} aria-label="Riffly, inicio"><Guitar size={25} weight="fill" /> Riffly<span>.</span></button>
@@ -189,18 +270,28 @@ function App() {
     <main>
       {error && <p className="notice error" role="alert">{error}</p>}
       {loading ? <p role="status" className="notice">Abriendo la transcripción…</p>
-        : !current ? <Upload onJob={receive} />
+        : !current ? <Upload onJob={submitJob} />
         : current.status === 'ready' && current.score ? <Suspense fallback={<p role="status" className="notice">Cargando la tablatura…</p>}>
+          <JobDetails job={current} />
           <Editor key={current.id} job={{ ...current, score: current.score }} onSave={receive} />
         </Suspense>
         : <section className="progress-view">
           <p className="eyebrow">{trackNames[current.track]}</p>
           <h1>{titleFor(current.name)}</h1>
           <div className="progress-status" role="status"><h2>{stageNames[current.status]}</h2>
-            {current.error ? <p>{current.error}</p> : <>
-              <progress max={100} value={current.progress} aria-label="Progreso de transcripción" />
-              <p>El trabajo se ejecuta en segundo plano. Puedes volver a abrirlo desde el historial.</p>
+            {current.error && <p>{current.error}</p>}
+            {running && <>
+              <progress max={100} value={current.status === 'cancelling' ? undefined : current.progress} aria-label="Progreso de transcripción" />
+              <p>{current.status === 'cancelling' ? 'Esperando que termine la operación en curso.' :
+                'Puedes volver a abrir este trabajo desde el historial.'}</p>
             </>}
+            <JobDetails job={current} />
+          </div>
+          <div className="job-actions">
+            {running && current.status !== 'cancelling' && <button className="button secondary" disabled={!!action}
+              onClick={() => void changeJob(current, 'cancel')}>Cancelar</button>}
+            {!running && current.status !== 'ready' && <button className="button secondary" disabled={!!action}
+              onClick={() => void changeJob(current, 'retry')}>Reintentar</button>}
           </div>
           <button className="button secondary" onClick={reset}>
             {current.origin && current.status === 'failed' ? 'Subir audio manualmente' : 'Volver al estudio'}
@@ -212,7 +303,15 @@ function App() {
           <FileAudio size={22} />
           <span><strong>{titleFor(job.name)}</strong><small>{trackNames[job.track]}</small></span>
           <span className="history-stage">{stageNames[job.status]}</span><ArrowUpRight size={18} />
-        </button></li>)}</ul>
+        </button>{!active(job) && <button className="history-delete" type="button" disabled={!!action}
+          aria-label={`Eliminar ${titleFor(job.name)}`} onClick={() => void changeJob(job, 'delete')}>Eliminar</button>}</li>)}</ul>
+        {(page > 0 || nextOffset !== null) && <nav className="history-nav" aria-label="Páginas del historial">
+          <button type="button" className="toolbar-button" disabled={page === 0 || historyBusy}
+            onClick={() => void browseHistory(Math.max(0, page - PAGE_SIZE))}>Anterior</button>
+          <span>Página {Math.floor(page / PAGE_SIZE) + 1}</span>
+          <button type="button" className="toolbar-button" disabled={nextOffset === null || historyBusy}
+            onClick={() => { if (nextOffset !== null) void browseHistory(nextOffset); }}>Siguiente</button>
+        </nav>}
       </section>}
     </main>
     <footer><span>Riffly</span><a href="/privacidad.html">Privacidad y condiciones</a></footer>

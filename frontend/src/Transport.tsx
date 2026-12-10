@@ -81,7 +81,7 @@ export function Transport({ job, audio, onError }: {
           {[0.25, 0.5, 0.75, 1, 1.25, 1.5].map(value => <option key={value} value={value}>{value}×</option>)}
         </select>
       </label>
-      {job.separate && <label className="compact">Audio
+      {(job.has_isolated ?? job.separate) && <label className="compact">Audio
         <select aria-label="Pista de audio" value={source} onChange={event => {
           const media = audio.current;
           if (media) resume.current = { time: media.currentTime, playing: !media.paused };

@@ -153,3 +153,9 @@ footer a, .provider-help a { color: inherit; }
   .history-stage { display: none; }
   .history li button { grid-template-columns: auto minmax(0, 1fr) auto; }
 }
+
+.job-details { color: var(--muted, #526170); font-size: .86rem; }
+.job-actions, .history-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: .8rem; }
+.history li { display: flex; align-items: center; gap: .2rem; }
+.history li > button:first-child { flex: 1 1 auto; min-width: 0; }
+.history li > button.history-delete { display: inline-flex; width: auto; flex: 0 0 auto; padding: .55rem .65rem; }

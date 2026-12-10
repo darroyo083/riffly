@@ -2,7 +2,7 @@ export type Track = 'guitar' | 'lead' | 'rhythm' | 'bass';
 export type Mode = 'auto' | 'beginner' | 'authentic' | 'solo' | 'rhythm';
 export type Instrument = 'electric' | 'acoustic' | 'bass';
 export type Technique = 'slide' | 'legato_slide' | 'vibrato' | 'hammer_on' | 'pull_off' | 'palm_mute';
-export type Stage = 'queued' | 'importing' | 'decoding' | 'separating' | 'detecting' | 'arranging' | 'ready' | 'failed';
+export type Stage = 'queued' | 'importing' | 'decoding' | 'separating' | 'detecting' | 'arranging' | 'ready' | 'failed' | 'cancelling' | 'cancelled';
 
 export interface Note {
   start: number;
@@ -45,6 +45,21 @@ export interface Job {
   has_detections?: boolean;
   origin?: { video_id: string; start: number; end: number; credit?: string; license_url?: string } | null;
   reused?: boolean;
+  elapsed?: number;
+  retries?: number;
+  provider_retries?: number;
+  has_isolated?: boolean | null;
+  provider?: string;
+  separator_used?: string | null;
+  provider_event?: {
+    stage?: Stage;
+    provider?: string;
+    provider_id?: string;
+    attempt?: number;
+    outcome?: string;
+    event?: string;
+    elapsed_ms?: number;
+  } | null;
 }
 
 export const tuningPresets = {
@@ -99,6 +114,8 @@ export const stageNames: Record<Stage, string> = {
   arranging: 'Asignando cuerdas y trastes',
   ready: 'Tablatura lista',
   failed: 'Hubo un problema',
+  cancelling: 'Cancelación en curso',
+  cancelled: 'Cancelada',
 };
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {

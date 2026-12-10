@@ -1,7 +1,10 @@
 import io
+import math
+import struct
 import shutil
 import time
 import wave
+from threading import Event
 
 from fastapi.testclient import TestClient
 
@@ -33,14 +36,15 @@ def fixture_audio():
         audio.setnchannels(1)
         audio.setsampwidth(2)
         audio.setframerate(8000)
-        audio.writeframes(b"\x00\x00" * 8000)
+        audio.writeframes(b"".join(struct.pack("<h", int(1200 * math.sin(2 * math.pi * 82 * i / 8000)))
+                                   for i in range(8000)))
     return buffer.getvalue()
 
 
 def finish(client, job_id):
     for _ in range(160):
         job = client.get(f"/api/jobs/{job_id}").json()
-        if job["status"] in {"ready", "failed"}:
+        if job["status"] in {"ready", "failed", "cancelled"}:
             return job
         time.sleep(0.05)
     raise AssertionError("El trabajo no terminó dentro del tiempo de la prueba")
@@ -145,3 +149,61 @@ def test_regeneration_reuses_original_detections_or_edited_draft_without_a_provi
         assert client.get(url).json()["revision"] == 0
         client.patch(url + "/score", json=score | {"revision": 0}).raise_for_status()
         assert client.post(url + "/fingering", json=regen).status_code == 409
+
+
+def test_cancel_active_and_queued_then_retry_from_same_upload(tmp_path):
+    started, release = Event(), Event()
+
+    class BlockingTranscriber(FixtureTranscriber):
+        def transcribe(self, audio, track, duration):
+            started.set()
+            assert release.wait(5)
+            return super().transcribe(audio, track, duration)
+
+    with TestClient(create_app(tmp_path, RemoteProviders(BlockingTranscriber(), None))) as client:
+        upload = {"audio": ("guitar.wav", fixture_audio(), "audio/wav")}
+        active_id = client.post("/api/jobs", files=upload).json()["id"]
+        try:
+            assert started.wait(3)
+            queued_id = client.post("/api/jobs", files=upload).json()["id"]
+            assert client.post(f"/api/jobs/{queued_id}/cancel").json()["status"] == "cancelled"
+            assert client.delete(f"/api/jobs/{queued_id}").status_code == 200
+            assert client.post(f"/api/jobs/{active_id}/cancel").json()["status"] == "cancelling"
+            assert client.delete(f"/api/jobs/{active_id}").status_code == 409
+            assert client.post(f"/api/jobs/{active_id}/retry").status_code == 409
+        finally:
+            release.set()
+        cancelled = finish(client, active_id)
+        assert cancelled["status"] == "cancelled"
+        assert cancelled["elapsed"] > 0
+        assert (tmp_path / active_id / "source.wav").is_file()
+        response = client.post(f"/api/jobs/{active_id}/retry")
+        assert response.status_code == 202
+        assert response.json()["id"] == active_id
+        assert finish(client, active_id)["status"] == "ready"
+        assert client.get(f"/api/jobs/{active_id}").json()["retries"] == 1
+        assert client.delete(f"/api/jobs/{active_id}").json() == {"deleted": True}
+        assert client.get(f"/api/jobs/{active_id}").status_code == 404
+        assert not (tmp_path / active_id).exists()
+
+
+def test_history_pagination_and_default_list(tmp_path):
+    with TestClient(create_app(tmp_path, RemoteProviders(FixtureTranscriber(), None))) as client:
+        ids = [client.post("/api/jobs", files={"audio": (f"{i}.wav", fixture_audio())}).json()["id"]
+               for i in range(3)]
+        assert [x["id"] for x in client.get("/api/jobs").json()] == ids[::-1]
+        first = client.get("/api/jobs?limit=2&offset=0").json()
+        assert [x["id"] for x in first["items"]] == ids[:0:-1]
+        assert first["next_offset"] == 2 and first["total"] == 3
+        last = client.get("/api/jobs?limit=2&offset=2").json()
+        assert [x["id"] for x in last["items"]] == ids[:1]
+        assert last["next_offset"] is None
+        assert client.get("/api/jobs?limit=0").status_code == 422
+
+
+def test_rejects_unknown_provider_before_queueing(tmp_path):
+    with TestClient(create_app(tmp_path, RemoteProviders(FixtureTranscriber(), FixtureSeparator()))) as client:
+        files = {"audio": ("bass.wav", fixture_audio(), "audio/wav")}
+        data = {"track": "bass", "separate": "true", "provider": "not-configured"}
+        assert client.post("/api/jobs", files=files, data=data).status_code == 422
+        assert client.get("/api/jobs").json() == []

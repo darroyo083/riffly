@@ -153,13 +153,44 @@ def test_failed_import_can_be_retried(tmp_path, media):
                 raise ProviderError("Proveedor no disponible.")
             return Transcription([Detection(start=.05, end=.2, pitch=45)], 120)
 
-    youtube = make_youtube(media, [])
+    download_calls = []
+    youtube = make_youtube(media, download_calls)
     with TestClient(create_app(tmp_path / "jobs", RemoteProviders(Transcriber(), None), youtube)) as client:
         request = {"url": f"https://youtu.be/{ID}"}
         failed = client.post("/api/youtube/jobs", json=request).json()
         assert finish(client, failed["id"])["error"] == "Proveedor no disponible."
-        retried = client.post("/api/youtube/jobs", json=request).json()
-        assert not retried["reused"]
-        assert retried["id"] != failed["id"]
-        assert finish(client, retried["id"])["status"] == "ready"
-        assert not list(calls[0].parent.iterdir())
+        assert (calls[0].parent / "imported-source.wav").is_file()
+        # The retry action schedules the same job, with no redownload.
+        downloads_before_retry = len(download_calls)
+        retry = client.post(f"/api/jobs/{failed['id']}/retry")
+        assert retry.status_code == 202
+        assert retry.json()["id"] == failed["id"]
+        assert finish(client, failed["id"])["status"] == "ready"
+        assert len(download_calls) == downloads_before_retry
+        assert client.delete(f"/api/jobs/{failed['id']}").status_code == 200
+        assert not calls[0].parent.exists()
+
+
+
+def test_prepared_audio_is_reused_when_score_settings_change(tmp_path, media):
+    downloads = []
+    calls = []
+
+    class Transcriber:
+        name = "Spy de inferencia"
+
+        def transcribe(self, audio, track, duration):
+            calls.append(audio)
+            return Transcription([Detection(start=.05, end=.2, pitch=45)], 120)
+
+    youtube = make_youtube(media, downloads)
+    with TestClient(create_app(tmp_path / "jobs", RemoteProviders(Transcriber(), None), youtube)) as client:
+        url = f"https://youtu.be/{ID}"
+        first = client.post("/api/youtube/jobs", json={"url": url}).json()
+        assert finish(client, first["id"])["status"] == "ready"
+        second = client.post("/api/youtube/jobs", json={"url": url, "bpm": 92}).json()
+        assert second["id"] != first["id"]
+        assert finish(client, second["id"])["status"] == "ready"
+        assert len(downloads) == 1
+        assert client.delete(f"/api/jobs/{first['id']}").status_code == 200
+        assert client.get(f"/api/jobs/{second['id']}/audio/original").status_code == 200

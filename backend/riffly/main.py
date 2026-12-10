@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,7 +11,7 @@ from threading import Event, Thread
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, TypeAdapter
@@ -25,6 +26,11 @@ from .youtube import ImportError as YouTubeError, YouTube, segment, video_id
 
 LOGGER = logging.getLogger(__name__)
 UPLOAD_LIMIT = 100 * 1024 * 1024
+ProviderChoice = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9._-]+$")]
+
+
+class JobCancelled(Exception):
+    pass
 
 
 class Edit(Score):
@@ -48,6 +54,7 @@ class YouTubeRequest(YouTubeLink):
     track: Track = "guitar"
     separate: bool = False
     bpm: int | None = Field(default=None, ge=40, le=240)
+    provider: ProviderChoice = "auto"
 
 
 DETECTIONS = TypeAdapter(list[Detection])
@@ -93,37 +100,62 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                 continue
             job_id = job["id"]
             folder = jobs.root / job_id
-            source = folder / f"source{job['extension']}"
             origin = job["origin"]
-            ready = False
+            source = folder / f"{'imported-source' if origin else 'source'}{job['extension']}"
+
+            def check_cancel():
+                if jobs.cancellation_requested(job_id):
+                    raise JobCancelled()
+
+            def progress(stage):
+                check_cancel()
+                if not jobs.set_stage(job_id, stage):
+                    raise JobCancelled()
+
+            def provider_event(event):
+                check_cancel()
+                jobs.record_provider(job_id, event)
+
+            job["_check_cancel"] = check_cancel
+            job["_provider_event"] = provider_event
             try:
-                if origin:
+                if origin and not source.is_file():
                     folder.mkdir(exist_ok=True)
-                    jobs.set_stage(job_id, "importing")
-                    youtube.prepare(origin, source)
-                    jobs.set_stage(job_id, "decoding")
-                duration, score, warning, detections = transcribe(
-                    folder, source, job,
-                    lambda stage: jobs.set_stage(job_id, stage), providers,
-                )
-                jobs.set_stage(job_id, "ready", duration=duration, score=score.model_dump_json(),
-                               warning=warning, detections=DETECTIONS.dump_json(detections).decode())
-                ready = True
+                    progress("importing")
+                    temporary = folder / f"importing{job['extension']}"
+                    try:
+                        for previous_id in jobs.previous_imports(origin, job_id):
+                            check_cancel()
+                            candidate = jobs.root / previous_id / source.name
+                            try:
+                                shutil.copyfile(candidate, temporary)
+                                break
+                            except FileNotFoundError:
+                                continue
+                        else:
+                            youtube.prepare(origin, temporary)
+                        temporary.replace(source)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                    progress("decoding")
+                duration, score, warning, detections = transcribe(folder, source, job, progress, providers)
+                check_cancel()
+                stem = "bass" if job["track"] == "bass" else "guitar"
+                if not jobs.set_stage(
+                    job_id, "ready", duration=duration, score=score.model_dump_json(),
+                    warning=warning, detections=DETECTIONS.dump_json(detections).decode(),
+                    has_isolated=(folder / f"{stem}.wav").is_file(),
+                ):
+                    raise JobCancelled()
+            except JobCancelled:
+                pass
             except (AudioError, YouTubeError) as error:
                 jobs.set_stage(job_id, "failed", error=str(error))
             except Exception:
                 LOGGER.exception("Transcription failed for job %s", job_id)
                 jobs.set_stage(job_id, "failed", error="La transcripción falló. Revisa los registros del servidor.")
             finally:
-                if origin:
-                    files = [source]
-                    if not ready:
-                        files.extend(folder / name for name in ("audio.wav", "guitar.wav", "bass.wav"))
-                    for path in files:
-                        try:
-                            path.unlink(missing_ok=True)
-                        except OSError:
-                            LOGGER.warning("Could not remove temporary file %s", path, exc_info=True)
+                jobs.finalize_cancel(job_id)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -147,9 +179,20 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(404, "La transcripción no existe.")
         return job
 
-    def check_separation(track: Track, separate: bool):
+    def separator_options():
+        return getattr(providers, "separator_options", ())
+
+    def check_separation(track: Track, separate: bool, provider="auto"):
+        if not separate:
+            if provider != "auto":
+                raise HTTPException(422, "Solo puedes elegir un separador si activas el aislamiento.")
+            return
         stem = "bass" if track == "bass" else "guitar"
-        if separate and (providers.separation is None or stem not in providers.separation.stems):
+        supports = getattr(providers, "supports", None)
+        supported = supports(stem, provider) if supports else (
+            provider == "auto" and providers.separation is not None and stem in providers.separation.stems
+        )
+        if not supported:
             raise HTTPException(422, "El separador configurado no ofrece esta pista aislada.")
 
     @app.get("/api/health")
@@ -158,15 +201,26 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
 
     @app.get("/api/capabilities")
     def capabilities():
+        transcribers = [entry.adapter.name for entry in getattr(providers, "transcribers", ()) if entry.cost_micros == 0]
         return {
             "transcriber": providers.transcription.name,
+            "transcribers": list(dict.fromkeys(transcribers)) or [providers.transcription.name],
             "separator": providers.separation.name if providers.separation else None,
-            "isolated_stems": providers.separation.stems if providers.separation else (),
+            "isolated_stems": sorted({stem for item in separator_options() for stem in item["stems"]})
+            or (providers.separation.stems if providers.separation else ()),
+            "separators": separator_options(),
         }
 
     @app.get("/api/jobs")
-    def recent_jobs():
-        return jobs.list()
+    def recent_jobs(limit: Annotated[int | None, Query(ge=1, le=50)] = None,
+                    offset: Annotated[int | None, Query(ge=0)] = None):
+        if limit is None and offset is None:
+            return jobs.list()
+        limit = limit or 20
+        offset = offset or 0
+        page = jobs.list(limit + 1, offset)
+        return {"items": page[:limit], "next_offset": offset + limit if len(page) > limit else None,
+                "total": jobs.count()}
 
     @app.post("/api/jobs", status_code=202)
     def submit(
@@ -174,6 +228,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         track: Annotated[Track, Form()] = "guitar",
         separate: Annotated[bool, Form()] = False,
         bpm: Annotated[int | None, Form(ge=40, le=240)] = None,
+        provider: Annotated[str, Form(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9._-]+$")] = "auto",
     ):
         name = (audio.filename or "").replace("\\", "/").rsplit("/", 1)[-1][:230]
         extension = Path(name).suffix.lower()
@@ -181,7 +236,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(415, "Selecciona un archivo MP3 o WAV.")
         if audio.size is not None and not 0 < audio.size <= UPLOAD_LIMIT:
             raise HTTPException(413, "El archivo debe tener entre 1 byte y 100 MB.")
-        check_separation(track, separate)
+        check_separation(track, separate, provider)
         job_id = str(uuid4())
         folder = jobs.root / job_id
         folder.mkdir()
@@ -197,7 +252,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                     raise HTTPException(400, "El archivo está vacío.")
             result = jobs.create({
                 "id": job_id, "name": name, "extension": extension, "track": track,
-                "separate": separate, "bpm": bpm or 0, "created": time.time(),
+                "separate": separate, "bpm": bpm or 0, "created": time.time(), "provider": provider,
             })
         except Exception:
             shutil.rmtree(folder)
@@ -209,6 +264,41 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
     def status(job_id: UUID):
         return get_job(job_id)
 
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: UUID):
+        job = get_job(job_id)
+        if job["status"] == "cancelled":
+            return job
+        if updated := jobs.cancel(str(job_id)):
+            return updated
+        raise HTTPException(409, "La transcripción ya ha terminado.")
+
+    @app.post("/api/jobs/{job_id}/retry", status_code=202)
+    def retry_job(job_id: UUID):
+        get_job(job_id)
+        try:
+            updated = jobs.retry(str(job_id))
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(409, "Ya existe otro trabajo para este mismo fragmento.") from error
+        if not updated:
+            raise HTTPException(409, "Solo puedes reintentar un trabajo fallido o cancelado.")
+        wake.set()
+        return updated
+
+    @app.delete("/api/jobs/{job_id}")
+    def delete_job(job_id: UUID):
+        get_job(job_id)
+        if not jobs.delete(str(job_id)):
+            raise HTTPException(409, "Cancela el trabajo antes de eliminarlo.")
+        folder = jobs.root / str(job_id)
+        try:
+            if folder.exists():
+                shutil.rmtree(folder)
+        except OSError:
+            LOGGER.exception("Could not remove job files for %s", job_id)
+            raise HTTPException(500, "El trabajo se ha quitado del historial, pero el servidor no pudo borrar sus archivos.")
+        return {"deleted": True}
+
     @app.post("/api/youtube/resolve")
     def resolve_youtube(link: YouTubeLink):
         try:
@@ -218,7 +308,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
 
     @app.post("/api/youtube/jobs", status_code=202)
     def submit_youtube(link: YouTubeRequest):
-        check_separation(link.track, link.separate)
+        check_separation(link.track, link.separate, link.provider)
         try:
             identifier = video_id(link.url)
             metadata = youtube.resolve(identifier)
@@ -230,12 +320,12 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         services = [providers.transcription, providers.separation if link.separate else None]
         provider_key = [(provider.name, getattr(provider, "base", "")) if provider else None
                         for provider in services]
-        identity = ["youtube", identifier, start, end, link.track, link.separate, link.bpm, provider_key]
+        identity = ["youtube", identifier, start, end, link.track, link.separate, link.bpm, link.provider, provider_key]
         cache_key = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
         job = jobs.create_import({
             "id": str(uuid4()), "name": f"{metadata['title']}.wav", "extension": ".wav",
             "track": link.track, "separate": link.separate, "bpm": link.bpm or 0, "created": time.time(),
-            "origin": json.dumps(origin), "cache_key": cache_key,
+            "origin": json.dumps(origin), "cache_key": cache_key, "provider": link.provider,
         })
         if not job["reused"]:
             wake.set()
@@ -279,7 +369,10 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         stems = {"original": "audio.wav", "isolated": "bass.wav" if job["track"] == "bass" else "guitar.wav"}
         if job["status"] != "ready" or source not in stems or (source == "isolated" and not job["separate"]):
             raise HTTPException(404, "La pista de audio no está disponible.")
-        return FileResponse(jobs.root / str(job_id) / stems[source], media_type="audio/wav")
+        path = jobs.root / str(job_id) / stems[source]
+        if not path.is_file():
+            raise HTTPException(404, "La pista de audio no está disponible.")
+        return FileResponse(path, media_type="audio/wav")
 
     frontend = Path(os.getenv("RIFFLY_FRONTEND", "frontend/dist"))
     if frontend.is_dir():
