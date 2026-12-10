@@ -50,4 +50,12 @@ La instancia necesita salida HTTPS hacia YouTube y los proveedores de transcripc
 
 ## Verificación
 
-La batería del backend prueba la validación de enlaces, las restricciones de acceso, los límites del recorte, la reutilización del trabajo y la reutilización del pipeline. Playwright prueba el flujo de *Carefree* de 0:02 a 0:14 con reproducción y cursor sincronizados, la reutilización mediante el enlace canónico y el acceso a la subida manual cuando se rechaza una URL. La segunda prueba real solicita la grabación completa de *Clear Air*. Vídeo Carefree · Vídeo Clear Air
+Las pruebas del backend cubren la validación de enlaces, las restricciones de acceso, los límites del recorte, la limpieza, el caché y el reintento tras un fallo. Las tres pruebas de YouTube de Playwright pasaron en Docker y Chromium con MuScriptor remoto. Vídeo Carefree · Vídeo Clear Air
+
+| Prueba | Audio procesado | Notas en el borrador | Tiempo observado |
+|---|---:|---:|---:|
+| *Carefree*, de 0:02 a 0:14, reproducción sincronizada y caché | 12,0 s | 119 | 51,5 s |
+| *Clear Air*, grabación completa | 183,8 s | 845 | ≈96 s |
+| URL inválida y vuelta a la subida manual | — | — | 0,55 s |
+
+El tiempo incluye metadatos, descarga de la copia autorizada, transcripción remota y comprobaciones del navegador. La ejecución local del contenedor que atendió estas pruebas y una segunda suite registró un pico de 112,5 MiB y 9,27 s acumulados de CPU hasta la comprobación de *Clear Air*. Para ese trabajo, el MP3 de entrada ocupó 7,0 MiB frente a los aproximadamente 31 MiB del WAV normalizado. La inspección del trabajo finalizado encontró únicamente el WAV de reproducción. Durante otras ejecuciones, la demo de MuScriptor devolvió errores temporales de disponibilidad.
