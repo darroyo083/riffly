@@ -2,12 +2,13 @@ import io
 import shutil
 import time
 import wave
+from threading import Event
 
 from fastapi.testclient import TestClient
 
 from backend.riffly.main import create_app
 from backend.riffly.music import Detection
-from backend.riffly.providers import RemoteProviders, Transcription
+from backend.riffly.providers import ProviderError, RemoteProviders, Transcription
 
 
 class FixtureTranscriber:
@@ -22,7 +23,7 @@ class FixtureSeparator:
     name = "Fixture de separación"
     stems = ("bass",)
 
-    def separate(self, audio, stem, destination):
+    def separate(self, audio, stem, destination, *, timeout=90):
         assert stem == "bass"
         shutil.copyfile(audio, destination)
 
@@ -87,7 +88,7 @@ def test_empty_isolated_track_falls_back_to_original_with_visible_warning(tmp_pa
     class GuitarSeparator(FixtureSeparator):
         stems = ("guitar",)
 
-        def separate(self, audio, stem, destination):
+        def separate(self, audio, stem, destination, *, timeout=90):
             shutil.copyfile(audio, destination)
 
     class RetryTranscriber(FixtureTranscriber):
@@ -105,6 +106,94 @@ def test_empty_isolated_track_falls_back_to_original_with_visible_warning(tmp_pa
         assert job["score"]["notes"]
         assert "audio original" in job["warning"]
         assert client.get(f"/api/jobs/{job['id']}/audio/isolated").status_code == 200
+
+
+def test_fallback_uses_compatible_providers_before_retrying_transient_failure(tmp_path):
+    attempts = []
+
+    class Primary(FixtureSeparator):
+        name = "Primario"
+
+        def separate(self, audio, stem, destination, *, timeout):
+            attempts.append((self.name, timeout))
+            if len(attempts) == 1:
+                raise ProviderError("Agotado", retryable=True)
+            super().separate(audio, stem, destination)
+
+    class Backup(Primary):
+        name = "Suplente"
+
+        def separate(self, audio, stem, destination, *, timeout):
+            attempts.append((self.name, timeout))
+            destination.write_bytes(b"not audio")
+
+    providers = RemoteProviders(FixtureTranscriber(), Primary(), (Backup(),), separation_timeout=5,
+                                separation_budget=7, separation_retry_delay=0)
+    with TestClient(create_app(tmp_path, providers)) as client:
+        submitted = client.post("/api/jobs", files={"audio": ("mix.wav", fixture_audio())},
+                                data={"track": "bass", "separate": "true"}).json()
+        job = finish(client, submitted["id"])
+        assert job["status"] == "ready"
+        assert job["has_isolated"] and job["isolated_by"] == "Primario"
+        assert job["elapsed"] > 0
+        assert [name for name, _ in attempts] == ["Primario", "Suplente", "Primario"]
+        assert 0 < attempts[0][1] <= 3.5
+
+
+def test_exhausted_separators_transcribe_original_without_exposing_a_stem(tmp_path):
+    attempts, transcription = [], []
+
+    class Unavailable(FixtureSeparator):
+        def separate(self, audio, stem, destination, *, timeout):
+            attempts.append(self.name)
+            raise ProviderError("Cuota agotada")
+
+    class MuScriptor(FixtureTranscriber):
+        name = "MuScriptor"
+
+        def transcribe(self, audio, track, duration):
+            transcription.append(audio.name)
+            return super().transcribe(audio, track, duration)
+
+    primary, backup = Unavailable(), Unavailable()
+    primary.name, backup.name = "Primario", "Suplente"
+    providers = RemoteProviders(None, primary, (backup,), original_transcription=MuScriptor())
+    with TestClient(create_app(tmp_path, providers)) as client:
+        submitted = client.post("/api/jobs", files={"audio": ("mix.wav", fixture_audio())},
+                                data={"track": "bass", "separate": "true"}).json()
+        job = finish(client, submitted["id"])
+        assert job["status"] == "ready"
+        assert not job["has_isolated"]
+        assert "audio original" in job["warning"]
+        assert attempts == ["Primario", "Suplente"]
+        assert transcription == ["source.wav"]
+        assert client.get(f"/api/jobs/{job['id']}/audio/original").status_code == 200
+        assert client.get(f"/api/jobs/{job['id']}/audio/isolated").status_code == 404
+
+
+def test_delete_rejects_active_work_and_removes_failed_audio(tmp_path):
+    entered, finish_attempt = Event(), Event()
+
+    class Failing(FixtureTranscriber):
+        def transcribe(self, audio, track, duration):
+            entered.set()
+            finish_attempt.wait(3)
+            raise ProviderError("Falló la detección")
+
+    with TestClient(create_app(tmp_path, RemoteProviders(Failing(), None))) as client:
+        submitted = client.post("/api/jobs", files={"audio": ("mix.wav", fixture_audio())}).json()
+        path = f"/api/jobs/{submitted['id']}"
+        try:
+            assert entered.wait(3)
+            assert client.delete(path).status_code == 409
+            assert client.post(f"{path}/retry").status_code == 409
+        finally:
+            finish_attempt.set()
+        job = finish(client, submitted["id"])
+        assert job["status"] == "failed"
+        assert client.delete(path).status_code == 204
+        assert not (tmp_path / submitted["id"]).exists()
+        assert client.get("/api/jobs").json() == []
 
 
 def test_regeneration_reuses_original_detections_or_edited_draft_without_a_provider_call(tmp_path):

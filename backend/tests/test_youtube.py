@@ -142,7 +142,7 @@ def test_error_mapping(detail, status):
 
 
 def test_failed_import_can_be_retried(tmp_path, media):
-    calls = []
+    calls, downloads = [], []
 
     class Transcriber:
         name = "Spy de inferencia"
@@ -153,13 +153,18 @@ def test_failed_import_can_be_retried(tmp_path, media):
                 raise ProviderError("Proveedor no disponible.")
             return Transcription([Detection(start=.05, end=.2, pitch=45)], 120)
 
-    youtube = make_youtube(media, [])
+    youtube = make_youtube(media, downloads)
     with TestClient(create_app(tmp_path / "jobs", RemoteProviders(Transcriber(), None), youtube)) as client:
         request = {"url": f"https://youtu.be/{ID}"}
         failed = client.post("/api/youtube/jobs", json=request).json()
         assert finish(client, failed["id"])["error"] == "Proveedor no disponible."
-        retried = client.post("/api/youtube/jobs", json=request).json()
-        assert not retried["reused"]
-        assert retried["id"] != failed["id"]
-        assert finish(client, retried["id"])["status"] == "ready"
-        assert not list(calls[0].parent.iterdir())
+        response = client.post(f"/api/jobs/{failed['id']}/retry")
+        assert response.status_code == 202
+        assert response.json()["id"] == failed["id"]
+        assert finish(client, failed["id"])["status"] == "ready"
+        assert [path.name for path in calls] == ["source.wav", "audio.wav"]
+        assert [identifier for identifier, _ in downloads] == [ID]
+        assert [path.name for path in calls[0].parent.iterdir()] == ["audio.wav"]
+        assert client.delete(f"/api/jobs/{failed['id']}").status_code == 204
+        assert not calls[0].parent.exists()
+        assert client.get(f"/api/jobs/{failed['id']}").status_code == 404

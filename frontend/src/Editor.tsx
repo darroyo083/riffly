@@ -87,7 +87,9 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   return <>
     <header className="workspace-heading">
       <div><p className="eyebrow">{trackNames[job.track]}</p><h1>{title}</h1>
-        <p className="workspace-meta">{draft.notes.length} notas · {timecode(duration)} · {draft.bpm} BPM</p></div>
+        <p className="workspace-meta">{draft.notes.length} notas · {timecode(duration)} · {draft.bpm} BPM
+          {job.elapsed !== null && <> · Procesada en {timecode(job.elapsed)}</>}</p>
+        {job.isolated_by && <p className="workspace-meta">Aislamiento · {job.isolated_by}</p>}</div>
       <div className="export-actions">
         <button className="button secondary" onClick={() => download('mid')} disabled={!parsed.score || !draft.notes.length}><DownloadSimple /> MIDI</button>
         <button className="button primary" onClick={() => download('gp')} disabled={!parsed.score || !draft.notes.length}><DownloadSimple /> Guitar Pro</button>

@@ -1,7 +1,7 @@
-import { ArrowDownRight, ArrowUpRight, FileAudio, Guitar, Plus, UploadSimple, Waveform } from '@phosphor-icons/react';
+import { ArrowDownRight, ArrowUpRight, FileAudio, Guitar, Plus, Trash, UploadSimple, Waveform } from '@phosphor-icons/react';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { request, stageNames, titleFor, trackNames, type Job, type Track } from './model';
+import { request, stageNames, timecode, titleFor, trackNames, type Job, type Track } from './model';
 import { YouTubeInput, type Segment } from './YouTubeInput';
 import './styles.css';
 
@@ -10,6 +10,7 @@ const Editor = lazy(() => import('./Editor').then(module => ({ default: module.E
 interface Capabilities {
   transcriber: string;
   separator: string | null;
+  original_transcriber: string | null;
   isolated_stems: ('guitar' | 'bass')[];
 }
 
@@ -110,7 +111,10 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
       {canSeparate && <label className="check"><input type="checkbox" checked={separate}
         onChange={event => setSeparate(event.target.checked)} /> Aislar el instrumento de la mezcla</label>}
       {capabilities && <p className="provider-help">El audio se enviará a {capabilities.transcriber}
-        {canSeparate && separate ? ` y ${capabilities.separator}` : ''}. Usa grabaciones que puedas compartir.</p>}
+        {canSeparate && separate ? ` y a los separadores que hagan falta (${capabilities.separator}).` : '.'}
+        {canSeparate && separate && capabilities.original_transcriber &&
+          ` Si falla el aislamiento, el audio original se enviará a ${capabilities.original_transcriber}.`}
+        {' Usa grabaciones que puedas compartir.'}</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
       {source === 'youtube' && error && <button className="text-button" type="button"
         onClick={() => { setSource('file'); setError(''); }}>Usar archivo de audio</button>}
@@ -126,6 +130,7 @@ function App() {
   const [current, setCurrent] = useState<Job | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [changing, setChanging] = useState<string | null>(null);
   const navigation = useRef(0);
 
   useEffect(() => {
@@ -181,6 +186,29 @@ function App() {
     setError('');
   };
 
+  const retry = async (job: Job) => {
+    const token = ++navigation.current;
+    setChanging(job.id);
+    setError('');
+    try {
+      const queued = await request<Job>(`/jobs/${job.id}/retry`, { method: 'POST' });
+      if (token === navigation.current) receive(queued);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setChanging(null); }
+  };
+
+  const remove = async (job: Job) => {
+    if (!window.confirm(`¿Eliminar «${titleFor(job.name)}», su audio y su tablatura?`)) return;
+    setChanging(job.id);
+    setError('');
+    try {
+      await request<void>(`/jobs/${job.id}`, { method: 'DELETE' });
+      setJobs(previous => previous.filter(item => item.id !== job.id));
+      setCurrent(previous => previous?.id === job.id ? null : previous);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setChanging(null); }
+  };
+
   return <>
     <header className="site-header"><div className="header-inner">
       <button className="brand" onClick={reset} aria-label="Riffly, inicio"><Guitar size={25} weight="fill" /> Riffly<span>.</span></button>
@@ -196,23 +224,37 @@ function App() {
         : <section className="progress-view">
           <p className="eyebrow">{trackNames[current.track]}</p>
           <h1>{titleFor(current.name)}</h1>
+          {(current.elapsed !== null || running) &&
+            <p className="workspace-meta">Tiempo transcurrido · <time>{timecode(current.elapsed ?? 0)}</time></p>}
           <div className="progress-status" role="status"><h2>{stageNames[current.status]}</h2>
+            {current.detail && <p>{current.detail}</p>}
+            {current.warning && <p>{current.warning}</p>}
             {current.error ? <p>{current.error}</p> : <>
               <progress max={100} value={current.progress} aria-label="Progreso de transcripción" />
               <p>El trabajo se ejecuta en segundo plano. Puedes volver a abrirlo desde el historial.</p>
             </>}
           </div>
-          <button className="button secondary" onClick={reset}>
-            {current.origin && current.status === 'failed' ? 'Subir audio manualmente' : 'Volver al estudio'}
-          </button>
+          <div className="job-actions">
+            {current.status === 'failed' && <button className="button primary"
+              onClick={() => void retry(current)} disabled={changing !== null}>
+              {changing === current.id ? 'Reintentando…' : 'Reintentar transcripción'}
+            </button>}
+            <button className="button secondary" onClick={reset}>
+              {current.origin && current.status === 'failed' ? 'Subir audio manualmente' : 'Volver al estudio'}
+            </button>
+          </div>
         </section>}
       {jobs.length > 0 && <section className="history" aria-label="Historial">
-        <h2>Transcripciones recientes</h2>
-        <ul>{jobs.map(job => <li key={job.id}><button onClick={() => void open(job)} aria-current={job.id === id ? 'true' : undefined}>
+        <h2>Historial de transcripciones</h2>
+        <ul>{jobs.map(job => <li key={job.id}><button className="history-entry" onClick={() => void open(job)}
+          aria-current={job.id === id ? 'true' : undefined}>
           <FileAudio size={22} />
           <span><strong>{titleFor(job.name)}</strong><small>{trackNames[job.track]}</small></span>
           <span className="history-stage">{stageNames[job.status]}</span><ArrowUpRight size={18} />
-        </button></li>)}</ul>
+        </button>{(job.status === 'failed' || job.status === 'ready') && <button className="history-delete"
+          type="button" aria-label={`Eliminar ${titleFor(job.name)}`} onClick={() => void remove(job)} disabled={changing !== null}>
+          <Trash size={20} />
+        </button>}</li>)}</ul>
       </section>}
     </main>
     <footer><span>Riffly</span><a href="/privacidad.html">Privacidad y condiciones</a></footer>

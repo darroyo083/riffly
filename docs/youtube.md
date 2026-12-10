@@ -6,7 +6,7 @@ La importación funciona con la configuración predeterminada de Docker. El enla
 
 ## Caché y límites
 
-- El caché de SQLite reutiliza un trabajo con el mismo vídeo, recorte, instrumento, aislamiento, tempo y proveedor. Un enlace corto y otro largo al mismo vídeo comparten el trabajo. Si falló, puedes volver a solicitarlo.
+- El caché de SQLite reutiliza un trabajo con el mismo vídeo, recorte, instrumento, aislamiento, tempo y proveedor. Un enlace corto y otro largo al mismo vídeo comparten el trabajo. Si falló, **Reintentar transcripción** conserva el trabajo y reutiliza el audio que ya se descargó.
 - Puedes procesar hasta 10 minutos por trabajo. La descarga de entrada está limitada a 100 MiB y dos minutos. Para recortar, Riffly descarga primero la pista de audio completa del vídeo. Un vídeo largo puede superar el límite aun cuando selecciones un solo corto.
 - La descarga intermedia se elimina al terminar. El audio normalizado de los trabajos listos permanece en el volumen junto a la tablatura para reproducción, edición y exportación. Las tablaturas de importaciones anteriores se conservan en el historial.
 

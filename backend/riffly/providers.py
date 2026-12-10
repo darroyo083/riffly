@@ -1,6 +1,8 @@
 """Network adapters. The server never loads model weights."""
+import asyncio
 import io
 import json
+import math
 import os
 import re
 import time
@@ -18,6 +20,7 @@ from .music import Detection, Track
 
 DEFAULT_MUSCRIPTOR = "https://muscriptor.kyutai.org"
 DEFAULT_DEMUCS = "https://eziamachukwu-spleeter-ht-demucs-stem-separation-2025.hf.space"
+DEFAULT_RETRO = "https://arteltaleb-retro-6stems.hf.space"
 DEFAULT_DEMUCS_6 = "https://shuaibiren-demucs-visualizer.hf.space"
 MIDI_LIMIT = 4 * 1024 * 1024
 STEM_LIMIT = 125 * 1024 * 1024
@@ -31,7 +34,9 @@ def pitch_range(track: Track) -> range:
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, message: str, *, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 @dataclass
@@ -50,7 +55,7 @@ class Separator(Protocol):
     name: str
     stems: tuple[str, ...]
 
-    def separate(self, audio: Path, stem: str, destination: Path) -> None: ...
+    def separate(self, audio: Path, stem: str, destination: Path, *, timeout: float = 90) -> None: ...
 
 
 def decode_midi(content: bytes, track: Track, duration: float, *, labelled: bool) -> Transcription:
@@ -100,15 +105,6 @@ def decode_midi(content: bytes, track: Track, duration: float, *, labelled: bool
     return Transcription(events, bpm)
 
 
-def bounded_bytes(response: httpx.Response, limit: int) -> bytes:
-    result = bytearray()
-    for chunk in response.iter_bytes(chunk_size=65536):
-        if len(result) + len(chunk) > limit:
-            raise ProviderError("El archivo devuelto por el proveedor supera el límite de Riffly.")
-        result.extend(chunk)
-    return bytes(result)
-
-
 def media_name(audio: Path) -> tuple[str, str]:
     return ("audio.wav", "audio/wav") if audio.suffix == ".wav" else ("audio.mp3", "audio/mpeg")
 
@@ -119,13 +115,13 @@ def format_error(error: Exception, service: str) -> ProviderError:
         if status in (401, 403):
             return ProviderError(f"{service} rechazó el acceso. Revisa las credenciales del servidor.")
         if status in (429, 502, 503, 504):
-            return ProviderError(f"{service} está ocupado o no disponible. Inténtalo más tarde.")
+            return ProviderError(f"{service} está ocupado o no disponible. Inténtalo más tarde.", retryable=status != 429)
         if status == 413:
             return ProviderError(f"El archivo supera el límite de {service}. Prueba un fragmento más corto.")
         return ProviderError(f"{service} no pudo procesar el archivo (HTTP {status}).")
-    if isinstance(error, httpx.TimeoutException):
-        return ProviderError(f"{service} tardó demasiado en responder. Prueba un fragmento más corto.")
-    return ProviderError(f"No se pudo completar la conexión con {service}.")
+    if isinstance(error, (httpx.TimeoutException, TimeoutError)):
+        return ProviderError(f"{service} tardó demasiado en responder. Prueba un fragmento más corto.", retryable=True)
+    return ProviderError(f"No se pudo completar la conexión con {service}.", retryable=True)
 
 
 def decode_muscriptor(lines, instruments, track: Track, duration: float) -> Transcription:
@@ -191,27 +187,24 @@ class GradioEndpoint:
         self.name = name
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
-    def run(self, client: httpx.Client, endpoint: str, audio: Path, arguments: list):
+    async def run(self, client: httpx.AsyncClient, endpoint: str, audio: Path, arguments: list):
         filename, mime = media_name(audio)
         with audio.open("rb") as file:
-            response = client.post(self.base + "/gradio_api/upload", headers=self.headers,
+            response = await client.post(self.base + "/gradio_api/upload", headers=self.headers,
                                    files={"files": (filename, file, mime)})
         response.raise_for_status()
         path, *_ = response.json()
         audio_input = {"path": path, "orig_name": filename, "meta": {"_type": "gradio.FileData"}}
         url = f"{self.base}/gradio_api/call/{endpoint}"
-        response = client.post(url, headers=self.headers, json={"data": [audio_input, *arguments]})
+        response = await client.post(url, headers=self.headers, json={"data": [audio_input, *arguments]})
         response.raise_for_status()
         event_id = response.json()["event_id"]
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", event_id):
             raise ProviderError(f"{self.name} devolvió un identificador de trabajo inválido.")
-        with client.stream("GET", f"{url}/{event_id}", headers=self.headers) as stream:
+        async with client.stream("GET", f"{url}/{event_id}", headers=self.headers) as stream:
             stream.raise_for_status()
-            deadline = time.monotonic() + 210
             event = ""
-            for line in stream.iter_lines():
-                if time.monotonic() > deadline:
-                    raise ProviderError(f"{self.name} tardó demasiado en responder.")
+            async for line in stream.aiter_lines():
                 if line.startswith("event:"):
                     event = line[6:].strip()
                 if line.startswith("data:") and event == "complete":
@@ -228,17 +221,19 @@ class GradioEndpoint:
             raise ProviderError(f"{self.name} devolvió un enlace de descarga inesperado.")
         return url
 
-    def separate(self, audio: Path, stem: str, destination: Path) -> None:
+    def separate(self, audio: Path, stem: str, destination: Path, *, timeout: float = 90) -> None:
+        asyncio.run(self._separate(audio, stem, destination, timeout))
+
+    async def _separate(self, audio, stem, destination, timeout):
         index, endpoint, arguments = self.separation_request(stem)
         try:
-            with httpx.Client(timeout=httpx.Timeout(210, connect=12)) as client:
-                result = self.run(client, endpoint, audio, arguments)
+            async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(12, timeout))) as client:
+                result = await self.run(client, endpoint, audio, arguments)
                 if not result[index]:
                     raise ProviderError(f"{self.name} no entregó la pista solicitada.")
-                with client.stream("GET", self.output_url(result[index]), headers=self.headers) as response:
-                    response.raise_for_status()
-                    write_stem(response, destination)
-        except httpx.HTTPError as error:
+                async with client.stream("GET", self.output_url(result[index]), headers=self.headers) as response:
+                    await write_stem(response, destination)
+        except (httpx.HTTPError, TimeoutError) as error:
             raise format_error(error, self.name) from error
         except (IndexError, ValueError, KeyError, TypeError) as error:
             raise ProviderError(f"{self.name} devolvió un resultado inesperado.") from error
@@ -252,11 +247,11 @@ class DemucsSpace(GradioEndpoint):
         return 1, "separate_selected_models", [True, False]
 
 
-def write_stem(response: httpx.Response, destination: Path) -> None:
+async def write_stem(response: httpx.Response, destination: Path) -> None:
     response.raise_for_status()
     with destination.open("wb") as file:
         count = 0
-        for chunk in response.iter_bytes(chunk_size=65536):
+        async for chunk in response.aiter_bytes(chunk_size=65536):
             count += len(chunk)
             if count > STEM_LIMIT:
                 raise ProviderError("La pista separada supera el límite de Riffly.")
@@ -271,24 +266,76 @@ class DemucsSix:
         self.base = base.rstrip("/")
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
-    def separate(self, audio: Path, stem: str, destination: Path) -> None:
+    def separate(self, audio: Path, stem: str, destination: Path, *, timeout: float = 90) -> None:
+        asyncio.run(self._separate(audio, stem, destination, timeout))
+
+    async def _separate(self, audio, stem, destination, timeout):
         song_id = uuid4().hex
         filename, mime = media_name(audio)
         suffix = Path(filename).suffix
         try:
-            with httpx.Client(timeout=httpx.Timeout(230, connect=12), headers=self.headers) as client:
+            async with asyncio.timeout(timeout), httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, connect=min(12, timeout)), headers=self.headers,
+            ) as client:
                 with audio.open("rb") as file:
-                    result = client.post(self.base + "/api/separate",
-                                         files={"file": (song_id + suffix, file, mime)})
+                    result = await client.post(self.base + "/api/separate",
+                                               files={"file": (song_id + suffix, file, mime)})
                 result.raise_for_status()
                 body = result.json()
                 if body.get("song") != song_id or stem not in body.get("tracks", ()):
                     raise ProviderError(f"{self.name} no entregó la pista solicitada.")
-                with client.stream("GET", f"{self.base}/api/track/{song_id}/{stem}") as response:
-                    write_stem(response, destination)
-        except httpx.HTTPError as error:
+                async with client.stream("GET", f"{self.base}/api/track/{song_id}/{stem}") as response:
+                    await write_stem(response, destination)
+        except (httpx.HTTPError, TimeoutError) as error:
             raise format_error(error, self.name) from error
-        except (ValueError, TypeError) as error:
+        except (ValueError, TypeError, AttributeError) as error:
+            raise ProviderError(f"{self.name} devolvió un resultado inesperado.") from error
+
+
+class RetroStems:
+    name = "Retro 6stems (Hugging Face)"
+    stems = ("guitar", "bass")
+
+    def __init__(self, base: str):
+        self.base = base.rstrip("/")
+
+    def separate(self, audio: Path, stem: str, destination: Path, *, timeout: float = 90) -> None:
+        asyncio.run(self._separate(audio, stem, destination, timeout))
+
+    async def _separate(self, audio, stem, destination, timeout):
+        filename, mime = media_name(audio)
+        try:
+            async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(12, timeout))) as client:
+                with audio.open("rb") as file:
+                    response = await client.post(self.base + "/api/jobs", files={"file": (filename, file, mime)})
+                response.raise_for_status()
+                job_id = response.json()["job_id"]
+                if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", job_id):
+                    raise ValueError("Invalid remote job ID")
+                job_url = self.base + "/api/jobs/" + job_id
+                while True:
+                    response = await client.get(job_url)
+                    response.raise_for_status()
+                    state = response.json()["status"]
+                    if state == "completed":
+                        try:
+                            async with client.stream("GET", f"{job_url}/stems/{stem}") as response:
+                                await write_stem(response, destination)
+                        finally:
+                            try:
+                                async with asyncio.timeout(min(2, timeout)):
+                                    await client.delete(job_url)
+                            except (TimeoutError, httpx.HTTPError):
+                                pass
+                        return
+                    if state == "failed":
+                        raise ProviderError(f"{self.name} no pudo completar la separación.")
+                    if state not in {"pending", "queued", "processing"}:
+                        raise ValueError("Unknown remote status")
+                    await asyncio.sleep(2)
+        except (httpx.HTTPError, TimeoutError) as error:
+            raise format_error(error, self.name) from error
+        except (ValueError, TypeError, KeyError) as error:
             raise ProviderError(f"{self.name} devolvió un resultado inesperado.") from error
 
 
@@ -302,54 +349,82 @@ class RemoteStem(GradioEndpoint):
 
 class Dettato(GradioEndpoint):
     def transcribe(self, audio: Path, track: Track, duration: float) -> Transcription:
+        return asyncio.run(self._transcribe(audio, track, duration))
+
+    async def _transcribe(self, audio, track, duration):
         try:
-            with httpx.Client(timeout=httpx.Timeout(150, connect=12)) as client:
-                result = self.run(client, "transcribe", audio, [])
+            async with asyncio.timeout(210), httpx.AsyncClient(timeout=httpx.Timeout(150, connect=12)) as client:
+                result = await self.run(client, "transcribe", audio, [])
                 if not result[0]:
                     raise ProviderError(f"{self.name} no devolvió notas para el audio.")
-                with client.stream("GET", self.output_url(result[0]), headers=self.headers) as response:
+                async with client.stream("GET", self.output_url(result[0]), headers=self.headers) as response:
                     response.raise_for_status()
-                    return decode_midi(bounded_bytes(response, MIDI_LIMIT), track, duration, labelled=False)
-        except httpx.HTTPError as error:
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes(chunk_size=65536):
+                        data.extend(chunk)
+                        if len(data) > MIDI_LIMIT:
+                            raise ProviderError("El MIDI devuelto supera el límite de Riffly.")
+                    return decode_midi(bytes(data), track, duration, labelled=False)
+        except (httpx.HTTPError, TimeoutError) as error:
             raise format_error(error, self.name) from error
         except (IndexError, ValueError, KeyError, TypeError) as error:
             raise ProviderError(f"{self.name} devolvió un resultado inesperado.") from error
+
+
+def bounded_setting(name: str, default: str, maximum: float, minimum: float = 0.0) -> float:
+    value = float(os.getenv(name) or default)
+    if not math.isfinite(value) or not minimum <= value <= maximum:
+        raise ValueError(f"{name} debe estar entre {minimum:g} y {maximum:g}.")
+    return value
 
 
 @dataclass
 class RemoteProviders:
     transcription: Transcriber
     separation: Separator | None
+    fallbacks: tuple[Separator, ...] = ()
+    original_transcription: Transcriber | None = None
+    separation_timeout: float = 95
+    separation_budget: float = 210
+    separation_attempts: int = 2
+    separation_retry_delay: float = 2
 
     @classmethod
     def from_env(cls):
+        muscriptor = MuScriptor(os.getenv("RIFFLY_MUSCRIPTOR_URL") or DEFAULT_MUSCRIPTOR,
+                               os.getenv("RIFFLY_MUSCRIPTOR_TOKEN", ""))
         selected = os.getenv("RIFFLY_TRANSCRIBER", "muscriptor")
         if selected == "muscriptor":
-            transcription = MuScriptor(os.getenv("RIFFLY_MUSCRIPTOR_URL") or DEFAULT_MUSCRIPTOR,
-                                       os.getenv("RIFFLY_MUSCRIPTOR_TOKEN", ""))
+            transcription = muscriptor
         elif selected == "dettato":
             transcription = Dettato(os.getenv("RIFFLY_DETTATO_URL") or
                                     "https://kobimusic-dettato-audio-to-midi.hf.space", "Dettato en Hugging Face",
                                     os.getenv("RIFFLY_HF_TOKEN", ""))
         else:
             raise ValueError(f"Transcriptor desconocido: {selected}")
-        selected = os.getenv("RIFFLY_SEPARATOR", "demucs-six")
-        if selected == "demucs-six":
-            separation = DemucsSix(os.getenv("RIFFLY_DEMUCS6_URL") or DEFAULT_DEMUCS_6,
-                                   os.getenv("RIFFLY_HF_TOKEN", ""))
-        elif selected == "demucs-space":
-            separation = DemucsSpace(os.getenv("RIFFLY_DEMUCS_URL") or DEFAULT_DEMUCS, DemucsSpace.name,
-                                     os.getenv("RIFFLY_HF_TOKEN", ""))
-        elif selected == "remote-stem":
-            separation = RemoteStem(os.environ["RIFFLY_STEM_URL"], "Separador externo",
-                                     os.getenv("RIFFLY_STEM_TOKEN", ""))
-        elif selected == "none":
-            separation = None
-        else:
-            raise ValueError(f"Separador desconocido: {selected}")
-        return cls(transcription, separation)
+        hf_token = os.getenv("RIFFLY_HF_TOKEN", "")
 
-    def separate(self, audio: Path, stem: str, destination: Path) -> None:
-        if self.separation is None or stem not in self.separation.stems:
-            raise ProviderError("El proveedor configurado no ofrece esa pista aislada.")
-        self.separation.separate(audio, stem, destination)
+        def separator(name: str):
+            if name == "demucs-six":
+                return DemucsSix(os.getenv("RIFFLY_DEMUCS6_URL") or DEFAULT_DEMUCS_6, hf_token)
+            if name == "demucs-space":
+                return DemucsSpace(os.getenv("RIFFLY_DEMUCS_URL") or DEFAULT_DEMUCS, DemucsSpace.name, hf_token)
+            if name == "retro-six":
+                return RetroStems(os.getenv("RIFFLY_RETRO_URL") or DEFAULT_RETRO)
+            if name == "remote-stem":
+                return RemoteStem(os.environ["RIFFLY_STEM_URL"], "Separador externo", os.getenv("RIFFLY_STEM_TOKEN", ""))
+            raise ValueError(f"Separador desconocido: {name}")
+
+        primary = os.getenv("RIFFLY_SEPARATOR", "demucs-six")
+        configured = os.getenv("RIFFLY_SEPARATOR_FALLBACKS", "retro-six,demucs-space")
+        names = tuple(dict.fromkeys([primary, *(name.strip() for name in configured.split(",") if name.strip())]))
+        chain = tuple(separator(name) for name in names if name != "none") if primary != "none" else ()
+        return cls(transcription, chain[0] if chain else None, chain[1:], muscriptor,
+                   bounded_setting("RIFFLY_SEPARATOR_TIMEOUT", "95", 600, 1),
+                   bounded_setting("RIFFLY_SEPARATOR_BUDGET", "210", 1200, 1),
+                   int(bounded_setting("RIFFLY_SEPARATOR_ATTEMPTS", "2", 4, 1)),
+                   bounded_setting("RIFFLY_SEPARATOR_RETRY_DELAY", "2", 30))
+
+    def separators(self, stem: str | None = None) -> tuple[Separator, ...]:
+        providers = ((self.separation,) if self.separation else ()) + self.fallbacks
+        return tuple(provider for provider in providers if stem is None or stem in provider.stems)

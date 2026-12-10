@@ -88,8 +88,10 @@ select, input[type=number], input[type=text], input[type=url] {
 .history { margin-top: 54px; }
 .history h2 { margin-bottom: 14px; }
 .history ul { margin: 0; list-style: none; padding: 0; border-top: 1px solid var(--line); }
-.history li { border-bottom: 1px solid var(--line); }
-.history li button { width: 100%; padding: 13px 10px; min-height: 61px; text-align: left; background: none; border: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 13px; }
+.history li { border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.history-entry { width: 100%; padding: 13px 10px; min-height: 61px; text-align: left; background: none; border: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 13px; }
+.history-delete { min-width: 44px; min-height: 44px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
+.job-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .history li button:hover, .history li button[aria-current] { background: #eee8d4; }
 .history strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-stage, .history small { color: var(--muted); font-size: .8rem; }
@@ -151,5 +153,5 @@ footer a, .provider-help a { color: inherit; }
   .scrubber { flex-basis: calc(100% - 160px); }
   .transport { padding: 10px; }
   .history-stage { display: none; }
-  .history li button { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .history-entry { grid-template-columns: auto minmax(0, 1fr) auto; }
 }

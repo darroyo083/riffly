@@ -41,7 +41,8 @@ Los adaptadores viven en [`providers.py`](backend/riffly/providers.py). Cada tra
 | `RIFFLY_TRANSCRIBER` | `muscriptor` por defecto. `dettato` como alternativa polifónica sin clasificación de instrumentos. |
 | `RIFFLY_MUSCRIPTOR_URL` | Endpoint base alternativo con `POST /transcribe` y eventos SSE compatibles con MuScriptor. |
 | `RIFFLY_MUSCRIPTOR_TOKEN` | Token Bearer del servidor, si el endpoint propio lo exige. |
-| `RIFFLY_SEPARATOR` | `demucs-six` por defecto para guitarra y bajo. `demucs-space` para el bajo con un Space de 4 pistas. `remote-stem` para un Gradio externo controlado por el operador. `none` para desactivar el aislamiento. |
+| `RIFFLY_SEPARATOR` | `demucs-six` por defecto. También admite `retro-six`, `demucs-space` (bajo), `remote-stem` y `none`. |
+| `RIFFLY_SEPARATOR_FALLBACKS` | Lista separada por comas. Por defecto `retro-six,demucs-space`. Riffly prueba los compatibles con el instrumento. |
 | `RIFFLY_DEMUCS6_URL` | Endpoint compatible con `POST /api/separate` y `GET /api/track/{song}/{stem}`. |
 | `RIFFLY_STEM_URL` | URL HTTPS de Gradio para `remote-stem`, con endpoint `/separate`, entrada de archivo y nombre de pista, salida de archivo en la primera posición. |
 | `RIFFLY_DETTATO_URL`, `RIFFLY_DEMUCS_URL` | URLs alternativas de los respectivos Spaces. |
@@ -81,3 +82,5 @@ npm test
 Para desarrollo sin Docker, usa Python 3.12, Node 24, FFmpeg y la instalación anterior. Node debe estar disponible en el PATH del backend para yt-dlp. Desde la raíz ejecuta `python -m uvicorn backend.riffly.main:app --port 8000`. Ejecuta `npm run dev` en `frontend/` para abrir Vite, que redirige `/api` al backend.
 
 La transcripción produce un borrador. Una misma altura se toca en diferentes cuerdas, las duraciones pueden alargarse, el tempo puede salir a la mitad y una pista aislada puede perder notas. Las opciones principal y rítmica aplican heurísticas sobre la guitarra. El editor permite añadir y exportar técnicas. La detección automática depende de las señales del proveedor. [Investigación y validación del MVP](docs/evaluacion.md)
+
+Si la separación remota falla, Riffly pasa automáticamente a MuScriptor con el audio original. El historial permite reintentar un trabajo fallido y eliminar el audio y la tablatura de trabajos terminados. [Proveedores, tiempos de espera y pruebas de recuperación](docs/recuperacion.md)

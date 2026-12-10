@@ -41,6 +41,10 @@ export interface Job {
   score: Draft | null;
   error: string | null;
   warning: string | null;
+  detail: string | null;
+  elapsed: number | null;
+  has_isolated: boolean;
+  isolated_by: string | null;
   revision: number;
   has_detections?: boolean;
   origin?: { video_id: string; start: number; end: number; credit?: string; license_url?: string } | null;
@@ -92,7 +96,7 @@ export const trackNames: Record<Track, string> = {
 
 export const stageNames: Record<Stage, string> = {
   queued: 'En cola',
-  importing: 'Preparando el audio autorizado',
+  importing: 'Descargando el audio de YouTube',
   decoding: 'Leyendo el audio',
   separating: 'Separando el instrumento',
   detecting: 'Detectando notas',
@@ -107,7 +111,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await response.json().catch(() => null);
     throw new Error(typeof body?.detail === 'string' ? body.detail : 'El servidor no pudo completar la operación.');
   }
-  return response.json();
+  return response.status === 204 ? undefined as T : response.json();
 }
 
 export function timecode(value: number) {
