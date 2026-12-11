@@ -58,6 +58,7 @@ def test_submit_process_edit_range_and_restart(tmp_path):
         assert job["status"] == "ready", job.get("error")
         assert job["progress"] == 100
         assert job["score"]["bpm"] == 98
+        assert job["transcribed_by"] == FixtureTranscriber.name
         response = client.get(f"/api/jobs/{job_id}/audio/isolated", headers={"Range": "bytes=0-31"})
         assert response.status_code == 206
         assert response.content.startswith(b"RIFF")
@@ -70,6 +71,9 @@ def test_submit_process_edit_range_and_restart(tmp_path):
         persisted = restarted.get(f"/api/jobs/{job_id}").json()
         assert persisted["revision"] == 1
         assert persisted["score"]["notes"][0]["fret"] == 3
+        [history] = restarted.get("/api/jobs").json()
+        assert history["transcribed_by"] == FixtureTranscriber.name
+        assert history["isolated_by"] == FixtureSeparator.name
 
 
 def test_rejects_unsupported_track_and_bad_wav(tmp_path):
@@ -214,6 +218,7 @@ def test_regeneration_reuses_original_detections_or_edited_draft_without_a_provi
         url = f"/api/jobs/{job['id']}"
         assert job["has_detections"] is True
         assert job["score"]["unplaced_notes"] == 1
+        assert job["score"]["out_of_range_notes"] == 1
         settings = {"mode": "rhythm", "instrument": "acoustic", "tuning": [64, 59, 55, 50, 45, 38]}
         regen = {"settings": settings, "source": "original", "revision": 0}
         result = client.post(url + "/fingering", json=regen)
@@ -221,6 +226,7 @@ def test_regeneration_reuses_original_detections_or_edited_draft_without_a_provi
         score = result.json()
         assert score["bpm"] == 124
         assert score["unplaced_notes"] == 0
+        assert score["out_of_range_notes"] == 0
         assert [(n["string"], n["fret"], n["start"], n["end"]) for n in score["notes"]] == [
             (6, 0, .1, .3), (5, 0, .4, .7)]
         assert score["notes"][1]["techniques"] == ["palm_mute"]

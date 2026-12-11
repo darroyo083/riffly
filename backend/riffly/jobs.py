@@ -48,7 +48,7 @@ class Jobs:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
             for name, kind in (("started", "REAL"), ("finished", "REAL"), ("detail", "TEXT"),
                                ("isolated_by", "TEXT"), ("isolation_model", "TEXT"),
-                               ("work_progress", "REAL"), ("eta_at", "REAL")):
+                               ("work_progress", "REAL"), ("eta_at", "REAL"), ("transcribed_by", "TEXT")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
                     if name == "isolated_by":
@@ -107,7 +107,8 @@ class Jobs:
     def list(self):
         with self.connection() as db:
             rows = db.execute("SELECT id,name,track,separate,bpm,created,status,duration,error,warning,revision,origin,"
-                              "started,finished,detail,isolated_by,isolation_model,work_progress,eta_at,NULL AS score FROM jobs "
+                              "started,finished,detail,isolated_by,isolation_model,work_progress,eta_at,transcribed_by,"
+                              "NULL AS score FROM jobs "
                               "WHERE status <> 'deleting' ORDER BY created DESC")
             return [self.serialize(row) for row in rows]
 
@@ -134,15 +135,15 @@ class Jobs:
             return self.serialize(row)
 
     def set_stage(self, job_id, stage, *, duration=None, score=None, error=None, warning=None,
-                  detections=None, detail=None, isolated_by=None, work_progress=None, eta=None):
+                  detections=None, detail=None, isolated_by=None, work_progress=None, eta=None, transcribed_by=None):
         with self.connection() as db:
             bpm = json.loads(score)["bpm"] if score is not None else None
             finished = time.time() if stage in {"ready", "failed"} else None
             db.execute("UPDATE jobs SET status=?,duration=?,score=?,error=?,warning=COALESCE(?,warning),"
                        "bpm=COALESCE(?,bpm),detections=COALESCE(?,detections),detail=?,finished=?,isolated_by=?,"
-                       "work_progress=?,eta_at=? WHERE id=?",
+                       "work_progress=?,eta_at=?,transcribed_by=? WHERE id=?",
                        (stage, duration, score, error, warning, bpm, detections, detail, finished, isolated_by,
-                        work_progress, time.time() + eta if eta is not None else None, job_id))
+                        work_progress, time.time() + eta if eta is not None else None, transcribed_by, job_id))
 
     def retry(self, job_id, cache_key=None):
         with self.connection() as db:

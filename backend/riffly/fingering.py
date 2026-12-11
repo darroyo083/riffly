@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from itertools import combinations
 from typing import NamedTuple
 
 from .harmony import conventional_grip, infer_scale, scale_window
@@ -7,7 +8,7 @@ from .music import Detection, FingeringSettings, Note, Technique
 Location = tuple[int, int]
 LINKS = frozenset({"slide", "legato_slide", "hammer_on", "pull_off"})
 ONSET_GROUP = 0.018
-RELEASE_TOLERANCE = 0.045
+RELEASE_TOLERANCE = 0.060
 
 
 class Weights(NamedTuple):
@@ -41,6 +42,7 @@ class State:
     group: tuple[Location, ...] = ()
     decision: tuple[int, Location] | None = None
     previous: "State | None" = None
+    released: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)
@@ -48,6 +50,7 @@ class Arrangement:
     notes: list[Note]
     unplaced_notes: int
     unplaced_techniques: int
+    out_of_range_notes: int
 
 
 def physically_playable(locations: tuple[Location, ...], instrument: str) -> bool:
@@ -86,6 +89,20 @@ def candidate_positions(pitch: int, tuning: tuple[int, ...]) -> tuple[Location, 
                  if 0 <= pitch - open_pitch <= 24)
 
 
+def release_tails(events: list[Detection], held: tuple[tuple[int, Location], ...],
+                  location: Location, start: float, onset_group: float, tolerance: float, instrument: str):
+    """Release near-end fretted notes only when an incoming attack needs the fingers."""
+    eligible = [(index, loc) for index, loc in held
+                if loc[1] and loc[0] != location[0]
+                and start - events[index].start > onset_group
+                and events[index].end - start <= min(tolerance, start - events[index].start)]
+    for count in range(1, len(eligible) + 1):
+        for released in combinations(eligible, count):
+            remaining = tuple(note for note in held if note not in released)
+            if physically_playable(tuple(loc for _, loc in remaining) + (location,), instrument):
+                yield remaining, tuple(index for index, _ in released)
+
+
 def phrases(events: list[Detection]):
     begin = 0
     last_release = 0.0
@@ -107,7 +124,7 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
     weights = WEIGHTS[settings.mode]
     song_scale = infer_scale(ordered) if use_harmony else frozenset()
     positions = {pitch: candidate_positions(pitch, tuning) for pitch in {event.pitch for event in ordered}}
-    decisions: list[tuple[int, Location]] = []
+    decisions: list[tuple[int, Location, tuple[int, ...]]] = []
     for begin, end in phrases(ordered):
         scale = (infer_scale(ordered[begin:end]) or song_scale) if use_harmony else frozenset()
         frontier = [State(0, 0, 2, ())]
@@ -132,10 +149,19 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                     string, fret = location
                     held = tuple((idx, loc) for idx, loc in ringing
                                  if loc[0] != string or event.start - ordered[idx].start <= onset_group
-                                 or ordered[idx].end - event.start > release_tolerance)
+                                 or ordered[idx].end - event.start > min(release_tolerance,
+                                                                         event.start - ordered[idx].start))
                     sounding = tuple(loc for _, loc in held) + (location,)
+                    released = ()
                     if not physically_playable(sounding, settings.instrument):
-                        continue
+                        alternatives = release_tails(ordered, held, location, event.start, onset_group,
+                                                     release_tolerance, settings.instrument)
+                        alternative = min(alternatives, default=None, key=lambda option: (
+                            len(option[1]), sum(ordered[idx].end - event.start for idx in option[1])))
+                        if alternative is None:
+                            continue
+                        held, released = alternative
+                        sounding = tuple(loc for _, loc in held) + (location,)
                     pressed = [value for _, value in sounding if value]
                     anchor = state.anchor
                     if pressed:
@@ -161,11 +187,11 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                                                    for tech in ordered[last_index].techniques if tech in LINKS)
                     chord = group + (location,)
                     harmony = -weights.scale * scale_window(tuning, scale, anchor)
-                    release_cost = 0.9 if len(held) < len(ringing) else 0
+                    release_cost = 0.9 * (len(ringing) - len(held))
                     cost = (state.cost + movement + preference + weights.stretch * max(0, span - 2) ** 2
                             + transition + harmony + release_cost)
                     options.append(State(cost, state.missed, anchor, held + ((index, location),),
-                                         (index, location), chord, (index, location), state))
+                                         (index, location), chord, (index, location), state, released))
                 for option in options:
                     if end_group:
                         grip = tuple(sorted(option.group))
@@ -177,31 +203,37 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                     if existing is None or (option.missed, option.cost) < (existing.missed, existing.cost):
                         states[signature] = option
             frontier = sorted(states.values(), key=lambda state: (state.missed, state.cost))[:beam_width]
-        path: list[tuple[int, Location]] = []
+        path: list[tuple[int, Location, tuple[int, ...]]] = []
         selected = frontier[0]
         while selected is not None:
             if selected.decision is not None:
-                path.append(selected.decision)
+                path.append((*selected.decision, selected.released))
             selected = selected.previous
         decisions.extend(reversed(path))
-    return render_arrangement(ordered, decisions)
+    out_of_range = sum(not positions[event.pitch] for event in ordered)
+    return render_arrangement(ordered, decisions, out_of_range)
 
 
-def render_arrangement(events: list[Detection], decisions: list[tuple[int, Location]]) -> Arrangement:
+def render_arrangement(events: list[Detection], decisions: list[tuple[int, Location, tuple[int, ...]]],
+                       out_of_range: int) -> Arrangement:
     next_on_string = {}
     notes = []
     techniques_in = sum(len(event.techniques) for event in events)
     techniques_out = 0
-    for index, location in reversed(decisions):
+    released_at = {}
+    for index, location, released in reversed(decisions):
         event = events[index]
+        for prior in released:
+            released_at[prior] = event.start
         target = next_on_string.get(location[0])
         target_location = target[1] if target and target[0] - event.end <= 0.6 else None
         techniques = tuple(tech for tech in event.techniques if tech not in LINKS
                            or matching_link(tech, location, target_location))
         end = min(event.end, target[0]) if target else event.end
+        end = min(end, released_at.get(index, end))
         notes.append(Note(start=event.start, end=end, string=location[0], fret=location[1],
                           confidence=event.confidence, bend=event.bend, techniques=techniques))
         techniques_out += len(techniques)
         next_on_string[location[0]] = (event.start, location)
     return Arrangement(sorted(notes, key=lambda note: (note.start, note.string)),
-                       len(events) - len(notes), techniques_in - techniques_out)
+                       len(events) - len(notes), techniques_in - techniques_out, out_of_range)

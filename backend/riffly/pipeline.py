@@ -69,7 +69,8 @@ def notes_for_job(events: list[Detection], job: dict) -> list[Detection]:
 def arrange_score(events: list[Detection], bpm: int, settings: FingeringSettings) -> Score:
     arrangement = finger_notes(events, settings, onset_group=min(0.018, 60 / bpm / 20))
     return Score(bpm=bpm, notes=arrangement.notes, fingering=settings,
-                 unplaced_notes=arrangement.unplaced_notes, unplaced_techniques=arrangement.unplaced_techniques)
+                 unplaced_notes=arrangement.unplaced_notes, unplaced_techniques=arrangement.unplaced_techniques,
+                 out_of_range_notes=arrangement.out_of_range_notes)
 
 
 def prepare_playback(folder: Path, source: Path, job: dict) -> tuple[Path, float]:
@@ -199,4 +200,4 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
     progress("arranging", warning=warning)
     score = arrange_score(notes_for_job(result.notes, job), job["bpm"] or result.bpm or 120,
                           default_fingering(job["track"]))
-    return duration, score, warning, result.notes, isolated_by
+    return duration, score, warning, result.notes, isolated_by, transcriber.name

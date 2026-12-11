@@ -162,11 +162,12 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                         progress("importing")
                         youtube.prepare(origin, importing)
                         importing.replace(source)
-                duration, score, warning, detections, isolated_by = transcribe(
+                duration, score, warning, detections, isolated_by, transcribed_by = transcribe(
                     folder, source, job, progress, providers, local_stem if model else None, detector,
                 )
                 terminal = {"duration": duration, "score": score.model_dump_json(), "warning": warning,
-                            "detections": DETECTIONS.dump_json(detections).decode(), "isolated_by": isolated_by}
+                            "detections": DETECTIONS.dump_json(detections).decode(), "isolated_by": isolated_by,
+                            "transcribed_by": transcribed_by}
             except (AudioError, YouTubeError) as error:
                 terminal = {"error": str(error)}
             except InterruptedError:

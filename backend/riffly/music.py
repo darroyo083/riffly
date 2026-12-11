@@ -62,6 +62,7 @@ class Score(BaseModel):
     fingering: FingeringSettings | None = None
     unplaced_notes: int = Field(default=0, ge=0)
     unplaced_techniques: int = Field(default=0, ge=0)
+    out_of_range_notes: int | None = Field(default=None, ge=0)
 
 
 class Detection(EventTiming):

@@ -25,6 +25,24 @@ def test_short_same_string_overlap_preserves_a_repeated_attack_and_other_sustain
     assert [n.string for n in result.notes if n.start != 0.02] == [4, 4]
 
 
+def test_arpeggio_can_release_a_short_fretted_tail_on_another_string():
+    settings = FingeringSettings(instrument="electric", tuning=tuning_for("guitar"))
+    events = [event(41, 0, 0.15), event(82, 0.12, 0.3)]
+    result = finger_notes(events, settings)
+    assert result.unplaced_notes == 0
+    assert [(n.string, n.fret, n.start, n.end) for n in result.notes] == [(6, 1, 0, 0.12), (1, 18, 0.12, 0.3)]
+
+
+@pytest.mark.parametrize(("start", "end"), [(0.01, 0.045), (0.12, 0.6)])
+def test_simultaneous_attacks_and_long_sustains_still_require_playable_positions(start, end):
+    settings = FingeringSettings(instrument="electric", tuning=tuning_for("guitar"))
+    events = [event(41, 0, end), event(82, start, 0.3), event(39, 0.8, 1)]
+    result = finger_notes(events, settings)
+    assert result.unplaced_notes == 2
+    assert result.out_of_range_notes == 1
+    assert len(result.notes) == 1
+
+
 def test_evidence_can_prefer_a_string_without_changing_detected_pitch_or_timing():
     settings = FingeringSettings(instrument="electric", tuning=tuning_for("guitar"))
     [rendered] = finger_notes([event(64, 0.2, 0.4, position_hint=(2, 5))], settings).notes
