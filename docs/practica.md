@@ -75,6 +75,20 @@ Riley GAPS se ejecutó en la RTX 4060 con 15,85 s de carga y 0,66 s de inferenci
 
 No hay una tablatura oficial alineada con la grabación de Renacer para calcular su precisión absoluta. La validación comprueba que las alturas de la versión guardada provienen de las detecciones, que el orden temporal se conserva y que ninguna posición incumple los límites del motor.
 
+## Confirmación con grabaciones nuevas
+
+Se descartó reforzar por igual todas las sugerencias de TabCNN. En un primer conjunto independiente esa variante elevó el F1 de tablatura acústica de 81,1 % a 82,8 % y redujo el eléctrico de 36,1 % a 27,8 %. La regla final refuerza el indicio solo cuando la nota detectada no se solapa con otra. En pasajes polifónicos aplica el peso anterior. La regla usa tiempos y posiciones compatibles con la afinación y no distingue por canción, género ni artista.
+
+La regla quedó fijada antes de evaluar un segundo conjunto. Incluye cuatro interpretaciones completas de GuitarSet con índices 202, 236, 255 y 330, con funk, jazz y acompañamiento acústico, y cinco fragmentos eléctricos de 24 s de Guitar-TECHS P2. Se usaron `Drop3_m7b5`, `Set1_Maj7`, `Set1_min`, `Set2_7` y `Set2_m7b5` del [subconjunto Guitar-TECHS](https://huggingface.co/datasets/ryangowe/guitar-chord-mix/tree/4448053ced18e67a9f66bfab47ac2de3cc0b4521/clips/guitar-techs). Ambas versiones recibieron las mismas detecciones de Dettato y sugerencias de TabCNN. Ninguna de las nueve grabaciones se usó para ajustar la regla.
+
+| Conjunto | Notas anotadas | F1 de tablatura anterior → nuevo | F1 de notas |
+|---|---:|---:|---:|
+| GuitarSet completo | 939 | 66,10 % → 66,60 % | 83,02 % |
+| Acordes de Guitar-TECHS | 129 | 50,57 % → 50,57 % | 75,10 % |
+| Total | 1.068 | 64,30 % → 64,75 % | 82,11 % |
+
+Entre los ataques emparejados, la exactitud de cuerda y traste subió de 78,32 % a 78,86 %. Los cinco aciertos adicionales pertenecen a un solo de funk. Las otras ocho grabaciones quedaron iguales. Hubo 263 falsos positivos y 141 omisiones con ambas versiones. La mejora observada es de colocación y su alcance se limita a estas grabaciones. Renacer conservó exactamente la digitación guardada. El comparador se ejecuta con `python -m benchmarks.position_evidence_compare .lab/generalization-confirmation` sobre los archivos locales de anotaciones y detecciones.
+
 ## Comprobación local
 
 Desde `frontend`, ejecuta `npx playwright test notation.spec.ts practice.spec.ts`. Para probar la interfaz con una grabación real, configura `RIFFLY_TEST_URL=http://localhost:8087` y `RIFFLY_PRACTICE_TRACK` con un título del historial. La prueba comprueba zoom, clic para iniciar desde una nota, atajos, foco en formularios, pantalla completa, editor oculto y seguimiento. Guarda capturas a 1440 y 390 píxeles, y a 320 píxeles con zoom al 165 %. El conjunto de Python se ejecuta con `python -m pytest -q backend/tests`.

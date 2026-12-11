@@ -51,6 +51,27 @@ def test_evidence_can_prefer_a_string_without_changing_detected_pitch_or_timing(
     assert settings.tuning[invalid.string - 1] + invalid.fret == 64
 
 
+def test_position_evidence_yields_to_a_sounding_note_on_the_same_string():
+    settings = FingeringSettings(instrument="electric", tuning=tuning_for("guitar"))
+    result = finger_notes([event(40, 0, 0.6), event(64, 0.1, 0.3, position_hint=(6, 24))], settings)
+
+    [bass, treble] = result.notes
+    assert (bass.string, bass.fret, bass.end) == (6, 0, 0.6)
+    assert treble.string != bass.string
+    assert settings.tuning[treble.string - 1] + treble.fret == 64
+
+
+def test_fret_hint_has_more_weight_for_an_isolated_note_than_for_overlapping_notes():
+    settings = FingeringSettings(instrument="electric", tuning=tuning_for("guitar"))
+    hinted = event(47, 0.2, 0.4, position_hint=(6, 7))
+    [rendered] = finger_notes([hinted], settings).notes
+    assert (rendered.string, rendered.fret) == (6, 7)
+
+    overlapping = [hinted, event(55, 0.23, 0.48)]
+    previous = finger_notes(overlapping, settings, evidence_weight=1.5)
+    assert finger_notes(overlapping, settings).notes == previous.notes
+
+
 @pytest.mark.parametrize("mode", ["auto", "beginner", "authentic", "solo", "rhythm"])
 def test_drop_d_preserves_chromatic_input_and_exact_timing(mode):
     tuning = (64, 59, 55, 50, 45, 38)

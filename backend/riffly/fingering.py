@@ -9,6 +9,8 @@ Location = tuple[int, int]
 LINKS = frozenset({"slide", "legato_slide", "hammer_on", "pull_off"})
 ONSET_GROUP = 0.018
 RELEASE_TOLERANCE = 0.060
+POSITION_EVIDENCE_WEIGHT = 4.0
+POLYPHONIC_EVIDENCE_WEIGHT = 1.5
 
 
 class Weights(NamedTuple):
@@ -118,7 +120,7 @@ def phrases(events: list[Detection]):
 def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                  beam_width: int = 8, use_harmony: bool = True,
                  onset_group: float = ONSET_GROUP, release_tolerance: float = RELEASE_TOLERANCE,
-                 evidence_weight: float = 1.5) -> Arrangement:
+                 evidence_weight: float = POSITION_EVIDENCE_WEIGHT) -> Arrangement:
     ordered = sorted(events, key=lambda event: (event.start, -event.confidence, event.pitch))
     tuning = settings.tuning
     weights = WEIGHTS[settings.mode]
@@ -129,8 +131,14 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
         scale = (infer_scale(ordered[begin:end]) or song_scale) if use_harmony else frozenset()
         frontier = [State(0, 0, 2, ())]
         group_start = ordered[begin].start
+        previous_end = 0.0
         for index in range(begin, end):
             event = ordered[index]
+            polyphonic = previous_end > event.start + 1e-8 or (
+                index + 1 < end and ordered[index + 1].start < event.end - 1e-8
+            )
+            previous_end = max(previous_end, event.end)
+            hint_weight = min(evidence_weight, POLYPHONIC_EVIDENCE_WEIGHT) if polyphonic else evidence_weight
             evidence = event.position_hint
             if evidence and (not 1 <= evidence[0] <= len(tuning) or tuning[evidence[0] - 1] + evidence[1] != event.pitch):
                 evidence = None
@@ -172,7 +180,7 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                     movement = effort * weights.movement * abs(anchor - state.anchor) / (1 + 3 * gap)
                     preference = weights.position * (0.65 * fret + 0.35 * anchor)
                     if location == evidence:
-                        preference -= evidence_weight
+                        preference -= hint_weight
                     if fret == 0:
                         preference += weights.open_string + (1.7 if event.bend else 0)
                     if fret > 12 and settings.instrument == "acoustic":
