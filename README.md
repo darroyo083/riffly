@@ -1,6 +1,6 @@
 # Riffly
 
-Riffly convierte grabaciones en borradores editables de tablatura de guitarra y bajo. Se puede practicar sobre la grabación original o sobre una pista aislada y exportar el trabajo a Guitar Pro 7 o MIDI. La inferencia se ejecuta en servicios externos. La aplicación y sus archivos se alojan en un solo servidor sin GPU.
+Riffly convierte grabaciones en borradores editables de tablatura de guitarra y bajo. Se puede practicar sobre la grabación original o sobre una pista aislada y exportar el trabajo a Guitar Pro 7 o MIDI. El transcriptor se ejecuta en un servicio externo. La separación de instrumentos puede ejecutarse localmente en Docker con CUDA o CPU. [Instalación y resultados del aislamiento local](docs/aislamiento-local.md)
 
 ## Inicio rápido
 
@@ -19,7 +19,10 @@ flowchart LR
   React["React / TypeScript / alphaTab"] -->|"Archivos, enlaces, estado y ediciones"| API["FastAPI"]
   API -->|"Metadatos públicos"| YouTube["YouTube"]
   API --> Store["SQLite y archivos persistentes"]
-  Store --> Worker["Un trabajo de fondo a la vez"]
+  Store --> Worker["Cola de transcripción"]
+  Store --> Local["Cola de aislamiento local · un trabajo activo"]
+  Local --> Models["Becruily con CUDA / HTDemucs con ONNX Runtime"]
+  Models -->|"WAV reutilizables"| Store
   Worker -->|"Audio del vídeo"| Audio["yt-dlp / FFmpeg"]
   Worker -->|"Opcional: pista WAV"| Demucs["Demucs alojado"]
   Worker -->|"Notas y tempo"| MuScriptor["Transcriptor alojado"]
@@ -52,7 +55,7 @@ Los adaptadores viven en [`providers.py`](backend/riffly/providers.py). Cada tra
 
 ### VPS de 4 vCPU y 8 GB
 
-Compose usa un proceso, un trabajo activo, un límite de 2 vCPU y 768 MiB, arranque automático y un volumen persistente. El puerto se publica en loopback. Para abrirlo desde fuera del VPS, usa un túnel SSH o un proxy HTTPS con autenticación y añade el dominio a `RIFFLY_HOSTS` junto a `localhost,127.0.0.1`. El historial es compartido en la instancia. Incluye el volumen en tus copias y controla cuánto disco ocupan los WAV.
+Compose base usa un proceso, un trabajo de transcripción activo, un límite de 2 vCPU y 768 MiB, arranque automático y un volumen persistente. El perfil de aislamiento aumenta ese límite. El puerto se publica en loopback. Para abrirlo desde fuera del VPS, usa un túnel SSH o un proxy HTTPS con autenticación y añade el dominio a `RIFFLY_HOSTS` junto a `localhost,127.0.0.1`. El historial es compartido en la instancia. Incluye el volumen en tus copias y controla cuánto disco ocupan los WAV. [Límites de CPU y RAM del aislamiento](docs/aislamiento-local.md#vps-y-formatos)
 
 ```sh
 ssh -L 8000:127.0.0.1:8000 usuario@tu-vps

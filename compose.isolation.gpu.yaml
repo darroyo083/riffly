@@ -1,0 +1,11 @@
+services:
+  riffly:
+    build:
+      args:
+        RIFFLY_RUNTIME: pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime
+        RIFFLY_LOCAL_RUNTIME: onnxruntime-gpu
+    environment:
+      RIFFLY_ISOLATION_DEVICE: cuda
+      RIFFLY_ISOLATION_EXPERIMENTAL: "${RIFFLY_ISOLATION_EXPERIMENTAL:-0}"
+    mem_limit: 6g
+    gpus: all

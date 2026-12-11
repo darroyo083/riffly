@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .jobs import Jobs
+from .isolation import Isolation
 from .fingering import LINKS, matching_link
 from .music import Detection, FingeringSettings, Score, Track, default_fingering
 from .pipeline import AudioError, arrange_score, filter_role, transcribe
@@ -80,6 +81,7 @@ def validated_settings(job, score: Score) -> FingeringSettings:
 def create_app(root: Path | None = None, providers: RemoteProviders | None = None,
                youtube: YouTube | None = None) -> FastAPI:
     jobs = Jobs((root or Path(os.getenv("RIFFLY_DATA", ".data"))).resolve())
+    isolation = Isolation(jobs)
     providers = providers or RemoteProviders.from_env()
     youtube = youtube or YouTube()
     stop, wake = Event(), Event()
@@ -146,10 +148,14 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         stop.clear()
         worker = Thread(target=consume, name="riffly-worker", daemon=True)
         worker.start()
+        isolation_worker = isolation.start()
         yield
         stop.set()
         wake.set()
         worker.join(timeout=3)
+        isolation.stop.set()
+        isolation.wake.set()
+        isolation_worker.join(timeout=3)
 
     app = FastAPI(title="Riffly", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv(
@@ -161,6 +167,22 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         if job is None:
             raise HTTPException(404, "La transcripción no existe.")
         return job
+
+    def enqueue_isolated_audio(path: Path, name: str, track: Track):
+        job_id = str(uuid4())
+        folder = jobs.root / job_id
+        folder.mkdir()
+        try:
+            shutil.copyfile(path, folder / "source.wav")
+            job = jobs.create({"id": job_id, "name": name, "extension": ".wav", "track": track,
+                               "separate": False, "bpm": 0, "created": time.time()})
+        except Exception:
+            shutil.rmtree(folder)
+            raise
+        wake.set()
+        return job
+
+    app.include_router(isolation.routes(get_job, enqueue_isolated_audio))
 
     def check_separation(track: Track, separate: bool):
         stem = "bass" if track == "bass" else "guitar"

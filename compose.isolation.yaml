@@ -1,0 +1,13 @@
+services:
+  riffly:
+    build:
+      args:
+        RIFFLY_LOCAL_RUNTIME: onnxruntime
+    environment:
+      RIFFLY_ISOLATION_MODELS: /app/models
+      RIFFLY_ISOLATION_DEVICE: cpu
+      RIFFLY_ISOLATION_THREADS: "${RIFFLY_ISOLATION_THREADS:-4}"
+    volumes:
+      - "${RIFFLY_MODEL_DIR:-./.lab/isolation/models}:/app/models:ro"
+    cpus: ${RIFFLY_ISOLATION_CPUS:-4}
+    mem_limit: 4g

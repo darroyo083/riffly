@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 
 test('a failed transcription can be retried and deleted from history', async ({ page }) => {
-  const filename = 'reintento-prueba.wav';
+  const title = `reintento-prueba-${randomUUID()}`;
+  const filename = `${title}.wav`;
   await page.goto('/');
   await page.getByLabel('Archivo de audio').setInputFiles({
     name: filename, mimeType: 'audio/wav', buffer: Buffer.from('archivo de prueba inválido'),
@@ -22,8 +24,8 @@ test('a failed transcription can be retried and deleted from history', async ({ 
   page.once('dialog', dialog => dialog.accept());
   const removed = page.waitForResponse(response => response.url().endsWith(`/api/jobs/${id}`) &&
     response.request().method() === 'DELETE');
-  await page.getByRole('button', { name: 'Eliminar reintento-prueba', exact: true }).click();
+  await page.getByRole('button', { name: `Eliminar ${title}`, exact: true }).click();
   expect((await removed).status()).toBe(204);
-  await expect(page.getByRole('button', { name: 'Eliminar reintento-prueba', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Eliminar ${title}`, exact: true })).toHaveCount(0);
   expect((await page.request.get(`/api/jobs/${id}`)).status()).toBe(404);
 });

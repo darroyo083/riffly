@@ -92,6 +92,12 @@ select, input[type=number], input[type=text], input[type=url] {
 .history-entry { width: 100%; padding: 13px 10px; min-height: 61px; text-align: left; background: none; border: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 13px; }
 .history-delete { min-width: 44px; min-height: 44px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
 .job-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.isolation-panel { display: grid; gap: 18px; max-width: 860px; }
+.isolation-result { border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+.isolation-result details { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.isolation-result summary { cursor: pointer; }
+.isolation-track { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.isolation-track audio { max-width: 100%; }
 .history li button:hover, .history li button[aria-current] { background: #eee8d4; }
 .history strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-stage, .history small { color: var(--muted); font-size: .8rem; }
@@ -144,6 +150,7 @@ footer a, .provider-help a { color: inherit; }
 }
 @media (max-width: 690px) {
   main, .header-inner, footer { width: calc(100% - 28px); }
+  .header-inner { flex-wrap: wrap; padding-block: 8px; gap: 8px; }
   main { padding-block: 24px 54px; }
   .upload-page { grid-template-columns: 1fr; padding: 18px; gap: 23px; }
   .intro h1 { font-size: 2.65rem; margin-block: 12px; }

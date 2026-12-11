@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'rea
 import { createRoot } from 'react-dom/client';
 import { request, stageNames, timecode, titleFor, trackNames, type Job, type Track } from './model';
 import { YouTubeInput, type Segment } from './YouTubeInput';
+import { IsolationPanel, type IsolationModel } from './IsolationPanel';
 import './styles.css';
 
 const Editor = lazy(() => import('./Editor').then(module => ({ default: module.Editor })));
@@ -126,6 +127,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
 }
 
 function App() {
+  const [isolationModels, setIsolationModels] = useState<IsolationModel[]>([]);
+  const [isolating, setIsolating] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [current, setCurrent] = useState<Job | null>(null);
   const [loading, setLoading] = useState(false);
@@ -139,6 +142,12 @@ function App() {
       if (!controller.signal.aborted) setError(reason.message);
     });
     return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const stop = new AbortController();
+    request<IsolationModel[]>('/isolation/models', { signal: stop.signal }).then(setIsolationModels).catch(() => undefined);
+    return () => stop.abort();
   }, []);
 
   const receive = (job: Job) => {
@@ -181,6 +190,7 @@ function App() {
   };
   const reset = () => {
     navigation.current += 1;
+    setIsolating(false);
     setLoading(false);
     setCurrent(null);
     setError('');
@@ -212,11 +222,16 @@ function App() {
   return <>
     <header className="site-header"><div className="header-inner">
       <button className="brand" onClick={reset} aria-label="Riffly, inicio"><Guitar size={25} weight="fill" /> Riffly<span>.</span></button>
+      {isolationModels.length > 0 && <button className="button new-button" onClick={() => setIsolating(value => !value)}>
+        {isolating ? 'Volver al estudio' : 'Aislamiento local'}
+      </button>}
       <button className="button new-button" onClick={reset}><Plus size={19} /> Nueva transcripción</button>
     </div></header>
     <main>
       {error && <p className="notice error" role="alert">{error}</p>}
-      {loading ? <p role="status" className="notice">Abriendo la transcripción…</p>
+      {isolating ? <IsolationPanel models={isolationModels} source={current?.status === 'ready' ? current : null}
+        onTranscription={job => { setIsolating(false); receive(job); }} />
+        : loading ? <p role="status" className="notice">Abriendo la transcripción…</p>
         : !current ? <Upload onJob={receive} />
         : current.status === 'ready' && current.score ? <Suspense fallback={<p role="status" className="notice">Cargando la tablatura…</p>}>
           <Editor key={current.id} job={{ ...current, score: current.score }} onSave={receive} />
