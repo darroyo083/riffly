@@ -6,6 +6,10 @@ test('one YouTube submission isolates locally and exposes both synchronized audi
   test.setTimeout(420_000);
 
   await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Archivo de audio', exact: true, pressed: true })).toBeVisible();
+  await expect(page.getByLabel('Aislamiento de instrumentos')).toHaveValue('bs-roformer-6s');
+  await expect(page.getByText('Dettato + TabCNN · local', { exact: false })).toBeVisible();
+  await expect(page.getByText('El audio se enviará a', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: 'YouTube', exact: true }).click();
   await page.getByRole('textbox', { name: 'URL de YouTube' }).evaluate((input, url) => {
     const clipboardData = new DataTransfer();

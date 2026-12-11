@@ -5,10 +5,18 @@ import { resolve } from 'node:path';
 
 const fixtures = resolve(process.env.RIFFLY_TEST_FIXTURES ?? '../.lab/fixtures');
 
+async function useRemoteTranscription(page: import('@playwright/test').Page) {
+  const capabilities = await (await page.request.get('/api/capabilities')).json();
+  if (capabilities.local_models?.length) {
+    await page.getByLabel('Aislamiento de instrumentos').selectOption('');
+  }
+}
+
 test('real WAV → remote transcription → synced playback → persistent edit → GP7 and MIDI', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
+  await useRemoteTranscription(page);
   await expect(page.getByText('El audio se enviará a', { exact: false })).toBeVisible();
   await page.getByLabel('Archivo de audio').setInputFiles(resolve(fixtures, 'riff.wav'));
   await page.getByRole('button', { name: 'Crear tablatura' }).click();
@@ -63,6 +71,7 @@ test('real WAV → remote transcription → synced playback → persistent edit 
 test('real MP3 mix → external guitar isolation → switch to isolated audio on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  await useRemoteTranscription(page);
   await expect(page.getByLabel('Aislar el instrumento de la mezcla')).toBeVisible();
   await page.getByLabel('Archivo de audio').setInputFiles(resolve(fixtures, 'mix.mp3'));
   await page.getByLabel('Aislar el instrumento de la mezcla').check();

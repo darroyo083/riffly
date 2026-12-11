@@ -32,7 +32,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const canSeparate = capabilities?.isolated_stems.includes(track === 'bass' ? 'bass' : 'guitar') ?? false;
   const models = (capabilities?.local_models ?? []).filter(model =>
     model.stems.includes(track === 'bass' ? 'bass' : 'guitar') && (model.id !== 'demucs-6s' || model.device === 'cpu'));
-  const defaultModel = source === 'youtube' ? models[0]?.id ?? '' : '';
+  const defaultModel = models[0]?.id ?? '';
   const isolation = pickedModel === '' || models.some(model => model.id === pickedModel) ? pickedModel ?? '' : defaultModel;
   const remoteIsolation = !isolation && canSeparate && separate;
 
