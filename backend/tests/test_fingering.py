@@ -16,6 +16,23 @@ def test_search_anticipates_notes_on_the_only_available_string():
     assert [(n.string, n.fret, n.start, n.end) for n in result.notes] == [(5, 0, 0, 0.9), (6, 0, 0.1, 0.4)]
 
 
+def test_short_same_string_overlap_preserves_a_repeated_attack_and_other_sustains():
+    settings = FingeringSettings(instrument="bass", tuning=tuning_for("bass"))
+    detections = [event(28, 0.00, 0.15), event(43, 0.02, 0.49), event(28, 0.12, 0.38)]
+    result = finger_notes(detections, settings)
+    assert result.unplaced_notes == 0
+    assert [(n.start, n.end) for n in result.notes] == [(0, 0.12), (0.02, 0.49), (0.12, 0.38)]
+    assert [n.string for n in result.notes if n.start != 0.02] == [4, 4]
+
+
+def test_evidence_can_prefer_a_string_without_changing_detected_pitch_or_timing():
+    settings = FingeringSettings(instrument="electric", tuning=tuning_for("guitar"))
+    [rendered] = finger_notes([event(64, 0.2, 0.4, position_hint=(2, 5))], settings).notes
+    assert (rendered.string, rendered.fret, rendered.start, rendered.end) == (2, 5, 0.2, 0.4)
+    [invalid] = finger_notes([event(64, 0.2, 0.4, position_hint=(3, 5))], settings).notes
+    assert settings.tuning[invalid.string - 1] + invalid.fret == 64
+
+
 @pytest.mark.parametrize("mode", ["auto", "beginner", "authentic", "solo", "rhythm"])
 def test_drop_d_preserves_chromatic_input_and_exact_timing(mode):
     tuning = (64, 59, 55, 50, 45, 38)

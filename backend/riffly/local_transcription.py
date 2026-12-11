@@ -1,0 +1,102 @@
+"""Dettato runs in a separate process and releases GPU memory after each job."""
+
+import json
+import logging
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryFile
+import time
+
+from .music import Detection
+from .providers import ProviderError, Transcription, pitch_range
+
+
+class LocalDettato:
+    def __init__(self, inference_lock, models_dir=None):
+        self.lock = inference_lock
+        path = models_dir / "tabcnn-gpfx.onnx" if models_dir else None
+        self.tabcnn = path if path and path.is_file() else None
+        self.name = "Dettato + TabCNN · local" if self.tabcnn else "Dettato · GPU local"
+
+    def transcribe(self, audio, track, duration, *, tempo_audio=None, progress=None):
+        result_path = audio.parent / ".dettato.json"
+        status_path = result_path.with_suffix(".progress")
+        status_path.unlink(missing_ok=True)
+        command = [sys.executable, "-m", __name__, str(audio), str(tempo_audio or audio), str(result_path), track,
+                   str(duration), str(self.tabcnn) if self.tabcnn else ""]
+        try:
+            with self.lock, TemporaryFile() as errors:
+                with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors) as process:
+                    started = time.monotonic()
+                    previous = ""
+                    try:
+                        while process.poll() is None:
+                            if time.monotonic() - started > 600:
+                                raise subprocess.TimeoutExpired(command, 600)
+                            if progress is not None and status_path.is_file():
+                                status = status_path.read_text(encoding="utf-8")
+                                if status != previous and status in DETTATO_STAGES:
+                                    progress(*DETTATO_STAGES[status])
+                                    previous = status
+                            time.sleep(0.35)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                if process.returncode:
+                    errors.seek(0, 2)
+                    errors.seek(max(0, errors.tell() - 3500))
+                    logging.getLogger(__name__).error("Dettato failed: %s", errors.read().decode(errors="replace"))
+                    raise ProviderError("Falló el transcriptor local Dettato. Revisa CUDA y los pesos instalados.")
+            data = json.loads(result_path.read_text(encoding="utf-8"))
+            return Transcription([Detection.model_validate(row) for row in data["notes"]], data["bpm"])
+        except subprocess.TimeoutExpired as error:
+            raise ProviderError("Dettato tardó demasiado al transcribir la pista aislada.") from error
+        except (OSError, ValueError, KeyError) as error:
+            raise ProviderError("No se pudo leer el resultado del transcriptor local.") from error
+        finally:
+            result_path.unlink(missing_ok=True)
+            status_path.unlink(missing_ok=True)
+
+
+DETTATO_STAGES = {"loading": (0.02, "Cargando Dettato"), "detecting": (0.10, "Dettato · detectando notas"),
+                   "tabcnn": (0.77, "TabCNN · comprobando cuerdas y trastes"),
+                   "tempo": (0.88, "Estimando el tempo")}
+
+
+def main(audio, original, output, track, duration, tabcnn):
+    import librosa
+    import numpy as np
+    import torch
+    from dettato import Dettato
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA not available for Dettato")
+    torch.set_num_threads(2)
+    status = Path(output).with_suffix(".progress")
+    status.write_text("loading", encoding="utf-8")
+    engine = Dettato.from_pretrained("cuda")
+    status.write_text("detecting", encoding="utf-8")
+    result = engine.transcribe(audio)
+    notes = [{"pitch": int(pitch), "start": float(start), "end": min(duration, float(end))}
+             for instrument in result.tracks if not instrument.is_drum
+             for start, end, pitch, _ in instrument.notes
+             if int(pitch) in pitch_range(track) and 0 <= start < min(end, duration)]
+    if len(notes) > 18000:
+        raise ValueError("Too many notes")
+    if tabcnn and track != "bass":
+        from .tabcnn import add_position_evidence, tabcnn_notes
+
+        status.write_text("tabcnn", encoding="utf-8")
+        add_position_evidence(notes, tabcnn_notes(audio, tabcnn))
+    status.write_text("tempo", encoding="utf-8")
+    mix, rate = librosa.load(original, sr=22050, mono=True)
+    bpm, _ = librosa.beat.beat_track(y=mix, sr=rate, trim=False)
+    tempo = float(np.ravel(bpm)[0])
+    Path(output).write_text(json.dumps({"notes": notes, "bpm": round(tempo) if 40 <= tempo <= 240 else None}),
+                            encoding="utf-8")
+
+
+if __name__ == "__main__":
+    audio, original, output, track, duration, tabcnn = sys.argv[1:]
+    main(audio, original, output, track, float(duration), tabcnn)

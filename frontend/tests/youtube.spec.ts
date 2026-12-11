@@ -29,7 +29,8 @@ test('pasting a real YouTube link imports an excerpt with playback and cached re
   expect(await page.locator('audio').evaluate(audio => (audio as HTMLAudioElement).duration)).toBeCloseTo(12, 1);
   await expect(page.locator('.at-cursor-beat')).toBeVisible();
   const cached = await page.request.post('/api/youtube/jobs', {
-    data: { url: 'https://www.youtube.com/watch?v=TestVideo01', start: 2, end: 14 },
+    data: { url: 'https://www.youtube.com/watch?v=TestVideo01', start: 2, end: 14,
+      isolation_model: created.isolation_model },
   });
   expect(cached.ok()).toBeTruthy();
   expect(await cached.json()).toMatchObject({ id: created.id, reused: true });

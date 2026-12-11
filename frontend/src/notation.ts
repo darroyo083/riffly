@@ -1,20 +1,44 @@
 import { exporter, importer, midi, Settings, type model } from '@coderline/alphatab';
 import { defaultFingering, trackNames, type Draft, type Note, type Technique, type Track } from './model';
 
-const slotsPerBar = 64;
-const rhythmicValues = [64, 32, 16, 8, 4, 2, 1];
 const pitchNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const effects: Record<Technique, string> = {
   slide: 'ss', legato_slide: 'sl', vibrato: 'v', hammer_on: 'h', pull_off: 'h', palm_mute: 'pm',
 };
 
-export function toAlphaTex(draft: Draft, track: Track, duration: number): string {
-  const slotsPerSecond = draft.bpm * 16 / 60;
+export function notationResolution(draft: Draft): number {
+  const ordered = [...draft.notes].sort((a, b) => a.start - b.start);
+  for (const resolution of [64, 128, 256]) {
+    const rate = draft.bpm * resolution / 240;
+    const strings = new Map<number, number>();
+    let first = ordered[0]?.start ?? 0;
+    let lastSlot = -1;
+    const matches = ordered.every(note => {
+      const slot = Math.round(note.start * rate);
+      if (slot !== lastSlot) first = note.start;
+      const error = Math.abs(note.start - slot / rate);
+      if (error > 0.012 || note.start - first >= 0.012 || strings.get(note.string) === slot) return false;
+      strings.set(note.string, slot);
+      lastSlot = slot;
+      return true;
+    });
+    if (matches) return resolution;
+  }
+  return 256;
+}
+
+export function toAlphaTex(draft: Draft, track: Track, duration: number, resolution = notationResolution(draft)): string {
+  const slotsPerBar = resolution;
+  const rhythmicValues = Array.from({ length: Math.log2(resolution) + 1 }, (_, index) => resolution / 2 ** index);
+  const slotsPerSecond = draft.bpm * resolution / 240;
   const total = Math.max(slotsPerBar, Math.ceil(duration * slotsPerSecond / slotsPerBar) * slotsPerBar);
   const starts = new Map<number, Note[]>();
   const ends = new Map<number, Note[]>();
-  for (const note of draft.notes) {
-    const start = Math.min(total - 1, Math.round(note.start * slotsPerSecond));
+  const lastOnString = new Map<number, number>();
+  for (const note of [...draft.notes].sort((a, b) => a.start - b.start)) {
+    const rounded = Math.round(note.start * slotsPerSecond);
+    const start = Math.min(total - 1, Math.max(rounded, (lastOnString.get(note.string) ?? -1) + 1));
+    lastOnString.set(note.string, start);
     const end = Math.max(start + 1, Math.round(note.end * slotsPerSecond));
     starts.set(start, [...(starts.get(start) ?? []), note]);
     ends.set(end, [...(ends.get(end) ?? []), note]);

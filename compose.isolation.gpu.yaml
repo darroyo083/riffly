@@ -6,6 +6,8 @@ services:
         RIFFLY_LOCAL_RUNTIME: onnxruntime-gpu
     environment:
       RIFFLY_ISOLATION_DEVICE: cuda
+      RIFFLY_LOCAL_TRANSCRIBER: "${RIFFLY_LOCAL_TRANSCRIBER:-dettato}"
+      HF_HOME: /app/data/dettato-cache
       RIFFLY_ISOLATION_EXPERIMENTAL: "${RIFFLY_ISOLATION_EXPERIMENTAL:-0}"
     mem_limit: 6g
     gpus: all

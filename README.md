@@ -1,6 +1,6 @@
 # Riffly
 
-Riffly convierte grabaciones en borradores editables de tablatura de guitarra y bajo. Se puede practicar sobre la grabación original o sobre una pista aislada y exportar el trabajo a Guitar Pro 7 o MIDI. El transcriptor se ejecuta en un servicio externo. La separación de instrumentos puede ejecutarse localmente en Docker con CUDA o CPU. [Instalación y resultados del aislamiento local](docs/aislamiento-local.md)
+Riffly convierte grabaciones en borradores editables de tablatura de guitarra y bajo. Se puede practicar sobre la grabación original o sobre una pista aislada y exportar a Guitar Pro 7 o MIDI. El perfil CUDA puede aislar y transcribir en el mismo trabajo con modelos locales. [Instalación del aislamiento local](docs/aislamiento-local.md) · [Evaluación de la transcripción](docs/transcripcion.md)
 
 ## Inicio rápido
 
@@ -9,6 +9,8 @@ docker compose up --build -d
 ```
 
 Abre [Riffly](http://127.0.0.1:8000), selecciona un MP3 o WAV o pega un enlace de YouTube, y elige el instrumento. Activa el aislamiento si quieres escuchar la pista separada. Puedes definir el tempo al subir el archivo o corregirlo al editar. Riffly admite hasta 100 MiB de entrada y 10 minutos por trabajo. El proveedor puede imponer un límite inferior. [Importación desde YouTube](docs/youtube.md)
+
+Con el perfil CUDA, pega un enlace de YouTube y pulsa **Crear tablatura**. Si están instalados sus pesos, Riffly selecciona BS-RoFormer-SW y usa Dettato para detectar notas. Becruily y HTDemucs CPU aparecen en el mismo selector. El editor permite alternar entre la mezcla y el WAV aislado sin perder el punto de reproducción. [Perfil local de calidad](docs/transcripcion.md)
 
 El repositorio de GitHub es privado. El código de Riffly tiene licencia MIT y el contenedor distribuye alphaTab y Bravura con sus avisos respectivos. Las condiciones de los modelos alojados, los archivos de audio y los servicios externos se aplican por separado. [Licencia de Riffly](LICENSE) · [Código y licencia de alphaTab](https://github.com/CoderLine/alphaTab) · [Bravura](https://github.com/steinbergmedia/bravura)
 
@@ -21,11 +23,11 @@ flowchart LR
   API --> Store["SQLite y archivos persistentes"]
   Store --> Worker["Cola de transcripción"]
   Store --> Local["Cola de aislamiento local · un trabajo activo"]
-  Local --> Models["Becruily con CUDA / HTDemucs con ONNX Runtime"]
+  Local --> Models["BS-RoFormer-SW, Becruily o HTDemucs"]
   Models -->|"WAV reutilizables"| Store
   Worker -->|"Audio del vídeo"| Audio["yt-dlp / FFmpeg"]
   Worker -->|"Opcional: pista WAV"| Demucs["Demucs alojado"]
-  Worker -->|"Notas y tempo"| MuScriptor["Transcriptor alojado"]
+  Worker -->|"Notas y tempo"| MuScriptor["Dettato local u opción externa"]
   Worker -->|"Digitación y borrador"| Store
   Store -->|"Audio y borrador"| React
   React --> Export["Guitar Pro 7 / MIDI"]
@@ -33,7 +35,7 @@ flowchart LR
 
 - **API y almacenamiento**. FastAPI guarda la entrada y devuelve un ID. SQLite persiste la cola, el progreso, el tempo y las revisiones. El trabajador reanuda trabajos interrumpidos al arrancar. La escritura de revisiones detecta ediciones concurrentes. El servidor entrega el audio con peticiones parciales.
 - **Procesamiento**. FFmpeg valida y prepara el audio para reproducción. El separador remoto devuelve el WAV elegido. MuScriptor devuelve eventos con el tiempo en segundos y la cuadrícula rítmica. Riffly conserva los tiempos de origen y usa el BPM recibido para la rejilla, ya que el MIDI de exportación del proveedor puede desplazar el origen al ajustar compases.
-- **Tablatura**. La búsqueda en haz escoge cuerdas y trastes por frase. La interfaz convierte el borrador a una rejilla con resolución de semifusas y usa alphaTab para dibujar, sincronizar el cursor y exportar. Puedes elegir cinco modos y cambiar de afinación a partir de las notas guardadas, sin volver a enviar el audio. Los cambios se guardan en la base de datos. Para exportar basta el borrador abierto. [Diseño y benchmarks de digitación](docs/digitacion.md)
+- **Tablatura**. La búsqueda en haz escoge cuerdas y trastes por frase, con evidencia de TabCNN cuando está disponible. La interfaz aumenta la resolución rítmica si el tempo y la distancia entre ataques lo requieren. alphaTab dibuja, sincroniza el cursor y exporta. Puedes elegir cinco modos y cambiar de afinación a partir de las notas guardadas. [Diseño y benchmarks de digitación](docs/digitacion.md)
 
 ### Proveedores
 
@@ -42,6 +44,7 @@ Los adaptadores viven en [`providers.py`](backend/riffly/providers.py). Cada tra
 | Variable | Valores y comportamiento |
 |---|---|
 | `RIFFLY_TRANSCRIBER` | `muscriptor` por defecto. `dettato` como alternativa polifónica sin clasificación de instrumentos. |
+| `RIFFLY_LOCAL_TRANSCRIBER` | `dettato` por defecto en el perfil CUDA para el flujo con aislamiento local. Usa `none` para volver al transcriptor externo configurado. |
 | `RIFFLY_MUSCRIPTOR_URL` | Endpoint base alternativo con `POST /transcribe` y eventos SSE compatibles con MuScriptor. |
 | `RIFFLY_MUSCRIPTOR_TOKEN` | Token Bearer del servidor, si el endpoint propio lo exige. |
 | `RIFFLY_SEPARATOR` | `demucs-six` por defecto. También admite `retro-six`, `demucs-space` (bajo), `remote-stem` y `none`. |

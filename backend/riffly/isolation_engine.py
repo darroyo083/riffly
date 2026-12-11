@@ -29,6 +29,7 @@ MODELS = {
     "mel-guitar-torch": Model("Mel-Band RoFormer · Becruily", ("becruily_guitar.ckpt", "config_guitar_becruily.yaml"),
                             ("guitar",), cuda_only=True),
     "demucs-6s": Model("HTDemucs · 6 pistas", ("htdemucs_6s.onnx", "htdemucs_6s.json"), SIX_STEMS),
+    "demucs-6s-cpu": Model("HTDemucs · 6 pistas", ("htdemucs_6s.onnx", "htdemucs_6s.json"), SIX_STEMS),
     "mel-guitar": Model("Mel-Band RoFormer · ONNX experimental", ("becruily_guitar_8s.fp16.onnx",), ("guitar",), True),
 }
 

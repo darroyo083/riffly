@@ -5,6 +5,7 @@ export interface IsolationModel {
   id: string;
   label: string;
   device: 'cpu' | 'cuda';
+  stems: string[];
 }
 
 interface IsolationJob {

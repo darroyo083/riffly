@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { importer } from '@coderline/alphatab';
-import { exportScore, parseScore } from '../src/notation';
+import { exportScore, parseScore, toAlphaTex } from '../src/notation';
 import type { Draft, Note, Technique } from '../src/model';
 
 function note(start: number, fret: number, techniques: Technique[], bend = 0): Note {
@@ -30,4 +30,18 @@ test('Drop D, consecutive legato, slide, vibrato, palm mute and bend survive GP7
   expect(notes[5].isPalmMute).toBe(true);
   expect(Math.max(...(notes[5].bendPoints ?? []).map(point => point.value))).toBe(4);
   expect(Buffer.from(exportScore(original, 'mid')).subarray(0, 4).toString()).toBe('MThd');
+});
+
+test('fast attacks and reattacks remain distinct while another string sustains', () => {
+  const draft: Draft = { bpm: 60, notes: [
+    { ...note(0, 3, []), string: 6, end: 0.5 },
+    { ...note(0.1, 5, []), end: 0.122 },
+    { ...note(0.123, 5, []), end: 0.25 },
+    { ...note(0.145, 8, []), string: 2, end: 0.26 },
+  ] };
+  const score = parseScore(draft, 'guitar', 1, 'Arpegio');
+  const beats = score.tracks[0].staves[0].bars.flatMap(bar => bar.voices[0].beats);
+  expect(beats.flatMap(beat => beat.notes.filter(n => !n.isTieDestination))).toHaveLength(4);
+  expect(beats.some(beat => beat.notes.some(n => n.string === 6 && n.isTieDestination))).toBe(true);
+  expect(toAlphaTex(draft, 'guitar', 1)).toMatch(/:(128|256)\b/);
 });

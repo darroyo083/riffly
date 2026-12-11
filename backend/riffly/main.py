@@ -19,8 +19,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .jobs import Jobs
 from .isolation import Isolation
 from .fingering import LINKS, matching_link
+from .local_transcription import LocalDettato
 from .music import Detection, FingeringSettings, Score, Track, default_fingering
-from .pipeline import AudioError, arrange_score, filter_role, transcribe
+from .pipeline import AudioError, arrange_score, notes_for_job, transcribe
 from .providers import RemoteProviders
 from .youtube import ImportError as YouTubeError, YouTube, segment, video_id
 
@@ -48,6 +49,7 @@ class YouTubeRequest(YouTubeLink):
     end: float | None = None
     track: Track = "guitar"
     separate: bool = False
+    isolation_model: str | None = Field(default=None, max_length=48)
     bpm: int | None = Field(default=None, ge=40, le=240)
 
 
@@ -82,6 +84,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                youtube: YouTube | None = None) -> FastAPI:
     jobs = Jobs((root or Path(os.getenv("RIFFLY_DATA", ".data"))).resolve())
     isolation = Isolation(jobs)
+    local_transcriber = (LocalDettato(isolation.inference_lock, isolation.models_dir)
+                         if os.getenv("RIFFLY_LOCAL_TRANSCRIBER") == "dettato" else None)
     providers = providers or RemoteProviders.from_env()
     youtube = youtube or YouTube()
     stop, wake = Event(), Event()
@@ -107,21 +111,68 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             origin = job["origin"]
             importing = folder / f".import{job['extension']}"
             terminal = {}
+            model = job["isolation_model"]
+            detector = local_transcriber if model else None
+            estimate_duration = (origin["end"] - origin["start"]) if origin else 120
+            detecting_started = None
+
+            def progress(stage, *, fraction=None, stage_eta=None, audio_duration=None, **details):
+                nonlocal estimate_duration, detecting_started
+                if audio_duration is not None:
+                    estimate_duration = audio_duration
+                transcribe_seconds = (12 + 0.18 * estimate_duration if detector else 12 + 0.35 * estimate_duration)
+                arrange_seconds = 2 + 0.025 * estimate_duration
+                work_progress = None
+                if stage == "detecting":
+                    detecting_started = detecting_started or time.monotonic()
+                    if fraction is not None:
+                        work_progress = 65 + 25 * fraction
+                        if fraction >= (0.5 if detector else 0.1):
+                            transcribe_seconds = (time.monotonic() - detecting_started) * (1 / fraction - 1)
+                elif stage == "separating" and fraction is not None:
+                    work_progress = 25 + 40 * fraction
+                isolation_seconds = {
+                    "bs-roformer-6s": 14 + 0.18 * estimate_duration,
+                    "mel-guitar-torch": 5 + 0.09 * estimate_duration,
+                    "demucs-6s-cpu": 3 + 0.48 * estimate_duration,
+                }.get(model, (0.48 if model and isolation.device_for(model) == "cpu" else 0.15) * estimate_duration + 4)
+                estimates = {"importing": 20 + isolation_seconds + transcribe_seconds + arrange_seconds,
+                             "decoding": 4 + isolation_seconds + transcribe_seconds + arrange_seconds,
+                             "separating": (stage_eta if stage_eta is not None else isolation_seconds)
+                             + transcribe_seconds + arrange_seconds,
+                             "detecting": transcribe_seconds + arrange_seconds, "arranging": arrange_seconds}
+                jobs.set_stage(job_id, stage, **details, eta=estimates[stage] if model else None,
+                               work_progress=work_progress)
+
+            def local_stem(audio, stem, report):
+                return isolation.wait_for_stem(audio, job["name"], model, stem, report, stop)
+
             try:
                 if origin and not (source.is_file() or (folder / "audio.wav").is_file()):
                     folder.mkdir(exist_ok=True)
-                    jobs.set_stage(job_id, "importing")
-                    youtube.prepare(origin, importing)
-                    importing.replace(source)
-                    jobs.set_stage(job_id, "decoding")
+                    if model:
+                        with delete_lock:
+                            for previous in jobs.matching_imports(origin, job_id):
+                                decoded = jobs.root / previous / "audio.wav"
+                                if decoded.is_file():
+                                    shutil.copyfile(decoded, importing)
+                                    importing.replace(folder / "audio.wav")
+                                    break
+                    if not (folder / "audio.wav").is_file():
+                        progress("importing")
+                        youtube.prepare(origin, importing)
+                        importing.replace(source)
                 duration, score, warning, detections, isolated_by = transcribe(
-                    folder, source, job,
-                    lambda stage, **details: jobs.set_stage(job_id, stage, **details), providers,
+                    folder, source, job, progress, providers, local_stem if model else None, detector,
                 )
                 terminal = {"duration": duration, "score": score.model_dump_json(), "warning": warning,
                             "detections": DETECTIONS.dump_json(detections).decode(), "isolated_by": isolated_by}
             except (AudioError, YouTubeError) as error:
                 terminal = {"error": str(error)}
+            except InterruptedError:
+                if stop.is_set():
+                    return
+                terminal = {"error": "El aislamiento local se interrumpió. Vuelve a intentarlo."}
             except Exception:
                 LOGGER.exception("Transcription failed for job %s", job_id)
                 terminal = {"error": "La transcripción falló. Revisa los registros del servidor."}
@@ -184,16 +235,24 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
 
     app.include_router(isolation.routes(get_job, enqueue_isolated_audio))
 
-    def check_separation(track: Track, separate: bool):
+    def check_separation(track: Track, separate: bool, model: str | None = None):
         stem = "bass" if track == "bass" else "guitar"
+        if model:
+            available = isolation.available().get(model)
+            if not available or stem not in available.stems or separate:
+                raise HTTPException(422, "El modelo local no está disponible para este instrumento.")
+            return
         if separate and not providers.separators(stem):
             raise HTTPException(422, "El separador configurado no ofrece esta pista aislada.")
 
-    def youtube_cache_key(origin: dict, track: Track, separate: bool, bpm: int | None) -> str:
+    def youtube_cache_key(origin: dict, track: Track, separate: bool, bpm: int | None, model=None) -> str:
         stem = "bass" if track == "bass" else "guitar"
-        services = [providers.transcription, *(providers.separators(stem) if separate else ())]
+        services = [local_transcriber if model and local_transcriber else providers.transcription,
+                    *(providers.separators(stem) if separate else ())]
         provider_key = [(provider.name, getattr(provider, "base", "")) for provider in services]
         identity = ["youtube", origin["video_id"], origin["start"], origin["end"], track, separate, bpm or None, provider_key]
+        if model:
+            identity.append(model)
         return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
     @app.get("/api/health")
@@ -208,6 +267,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             "original_transcriber": providers.original_transcription.name if providers.original_transcription else None,
             "separator": ", ".join(provider.name for provider in separators) or None,
             "isolated_stems": sorted({stem for provider in separators for stem in provider.stems}),
+            "local_models": isolation.options(),
+            "local_transcriber": local_transcriber.name if local_transcriber else None,
         }
 
     @app.get("/api/jobs")
@@ -219,6 +280,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         audio: Annotated[UploadFile, File()],
         track: Annotated[Track, Form()] = "guitar",
         separate: Annotated[bool, Form()] = False,
+        isolation_model: Annotated[str | None, Form(max_length=48)] = None,
         bpm: Annotated[int | None, Form(ge=40, le=240)] = None,
     ):
         name = (audio.filename or "").replace("\\", "/").rsplit("/", 1)[-1][:230]
@@ -227,7 +289,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(415, "Selecciona un archivo MP3 o WAV.")
         if audio.size is not None and not 0 < audio.size <= UPLOAD_LIMIT:
             raise HTTPException(413, "El archivo debe tener entre 1 byte y 100 MB.")
-        check_separation(track, separate)
+        check_separation(track, separate, isolation_model)
         job_id = str(uuid4())
         folder = jobs.root / job_id
         folder.mkdir()
@@ -243,7 +305,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                     raise HTTPException(400, "El archivo está vacío.")
             result = jobs.create({
                 "id": job_id, "name": name, "extension": extension, "track": track,
-                "separate": separate, "bpm": bpm or 0, "created": time.time(),
+                "separate": separate, "bpm": bpm or 0, "created": time.time(), "isolation_model": isolation_model,
             })
         except Exception:
             shutil.rmtree(folder)
@@ -259,7 +321,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
     def retry_job(job_id: UUID):
         existing = get_job(job_id)
         origin = existing["origin"]
-        cache_key = youtube_cache_key(origin, existing["track"], existing["separate"], existing["bpm"]) if origin else None
+        cache_key = (youtube_cache_key(origin, existing["track"], existing["separate"], existing["bpm"],
+                                       existing["isolation_model"]) if origin else None)
         outcome, job = jobs.retry(str(job_id), cache_key)
         if outcome == "missing":
             raise HTTPException(404, "La transcripción no existe.")
@@ -292,7 +355,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
 
     @app.post("/api/youtube/jobs", status_code=202)
     def submit_youtube(link: YouTubeRequest):
-        check_separation(link.track, link.separate)
+        check_separation(link.track, link.separate, link.isolation_model)
         try:
             identifier = video_id(link.url)
             metadata = youtube.resolve(identifier)
@@ -301,11 +364,11 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(error.status, str(error)) from error
         origin = {"video_id": identifier, "start": start, "end": end,
                   "at_end": end == round(metadata["duration"], 3)}
-        cache_key = youtube_cache_key(origin, link.track, link.separate, link.bpm)
+        cache_key = youtube_cache_key(origin, link.track, link.separate, link.bpm, link.isolation_model)
         job = jobs.create_import({
             "id": str(uuid4()), "name": f"{metadata['title']}.wav", "extension": ".wav",
             "track": link.track, "separate": link.separate, "bpm": link.bpm or 0, "created": time.time(),
-            "origin": json.dumps(origin), "cache_key": cache_key,
+            "origin": json.dumps(origin), "cache_key": cache_key, "isolation_model": link.isolation_model,
         })
         if not job["reused"]:
             wake.set()
@@ -333,7 +396,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raw = jobs.detections(str(job_id))
             if raw is None:
                 raise HTTPException(409, "Esta tablatura antigua solo conserva el borrador.")
-            events = filter_role(DETECTIONS.validate_json(raw), job["track"])
+            events = notes_for_job(DETECTIONS.validate_json(raw), job)
         else:
             previous = validated_settings(job, draft)
             events = [

@@ -1,5 +1,6 @@
 import io
 import math
+import shutil
 import subprocess
 import wave
 
@@ -7,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.riffly.main import create_app
+from backend.riffly.isolation import Isolation
 from backend.riffly.music import Detection
 from backend.riffly.pipeline import ffmpeg
 from backend.riffly.providers import ProviderError, RemoteProviders, Transcription
@@ -82,6 +84,53 @@ def make_youtube(media, downloads):
             return source
 
     return FixtureYouTube()
+
+
+def test_youtube_local_workflow_reuses_stem_and_refuses_silent_fallback(tmp_path, media, monkeypatch):
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "becruily_guitar.ckpt").touch()
+    (models / "config_guitar_becruily.yaml").touch()
+    (models / "bs-roformer-6s.ckpt").touch()
+    (models / "bs-roformer-6s.yaml").touch()
+    monkeypatch.setenv("RIFFLY_ISOLATION_MODELS", str(models))
+    monkeypatch.setenv("RIFFLY_ISOLATION_DEVICE", "cuda")
+    downloads, separations, inputs = [], [], []
+
+    def isolate(self, job):
+        separations.append(job["id"])
+        if job["model"] == "bs-roformer-6s":
+            raise RuntimeError("Separador de prueba no disponible")
+        folder = self.root / job["id"]
+        shutil.move(folder / "input.wav", folder / "guitar.wav")
+
+    class Transcriber:
+        name = "Prueba"
+
+        def transcribe(self, audio, track, _duration):
+            inputs.append(audio.name)
+            notes = [] if track == "rhythm" else [Detection(pitch=64, start=0.1, end=0.4)]
+            return Transcription(notes, 100)
+
+    monkeypatch.setattr(Isolation, "run", isolate)
+    with TestClient(create_app(tmp_path / "jobs", RemoteProviders(Transcriber(), None), make_youtube(media, downloads))) as client:
+        payload = {"url": f"https://youtu.be/{ID}", "isolation_model": "mel-guitar-torch"}
+        job = client.post("/api/youtube/jobs", json=payload).json()
+        ready = finish(client, job["id"])
+        assert ready["has_isolated"] and ready["score"]["notes"]
+        for stem in ("original", "isolated"):
+            audio = client.get(f"/api/jobs/{job['id']}/audio/{stem}", headers={"Range": "bytes=0-31"})
+            assert audio.status_code == 206 and audio.content.startswith(b"RIFF")
+        again = client.post("/api/youtube/jobs", json=payload).json()
+        assert again["id"] == job["id"] and again["reused"]
+        second = client.post("/api/youtube/jobs", json=payload | {"track": "rhythm"}).json()
+        failure = finish(client, second["id"])
+        assert failure["status"] == "failed" and "pista aislada" in failure["error"]
+        assert len(downloads) == len(separations) == 1 and inputs == ["guitar.wav", "guitar.wav"]
+        third = client.post("/api/youtube/jobs", json=payload | {"isolation_model": "bs-roformer-6s"}).json()
+        failed_isolation = finish(client, third["id"])
+        assert failed_isolation["status"] == "failed" and "aislamiento local" in failed_isolation["error"]
+        assert len(downloads) == 1 and len(separations) == 2 and inputs == ["guitar.wav", "guitar.wav"]
 
 
 def test_direct_import_uses_audio_stream_and_caches_worker_result(tmp_path, media):

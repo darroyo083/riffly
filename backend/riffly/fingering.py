@@ -6,7 +6,8 @@ from .music import Detection, FingeringSettings, Note, Technique
 
 Location = tuple[int, int]
 LINKS = frozenset({"slide", "legato_slide", "hammer_on", "pull_off"})
-ONSET_GROUP = 0.045
+ONSET_GROUP = 0.018
+RELEASE_TOLERANCE = 0.045
 
 
 class Weights(NamedTuple):
@@ -98,7 +99,9 @@ def phrases(events: list[Detection]):
 
 
 def finger_notes(events: list[Detection], settings: FingeringSettings, *,
-                 beam_width: int = 8, use_harmony: bool = True) -> Arrangement:
+                 beam_width: int = 8, use_harmony: bool = True,
+                 onset_group: float = ONSET_GROUP, release_tolerance: float = RELEASE_TOLERANCE,
+                 evidence_weight: float = 1.5) -> Arrangement:
     ordered = sorted(events, key=lambda event: (event.start, -event.confidence, event.pitch))
     tuning = settings.tuning
     weights = WEIGHTS[settings.mode]
@@ -111,23 +114,28 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
         group_start = ordered[begin].start
         for index in range(begin, end):
             event = ordered[index]
-            new_group = event.start - group_start > ONSET_GROUP
+            evidence = event.position_hint
+            if evidence and (not 1 <= evidence[0] <= len(tuning) or tuning[evidence[0] - 1] + evidence[1] != event.pitch):
+                evidence = None
+            new_group = event.start - group_start > onset_group
             if new_group:
                 group_start = event.start
-            end_group = index + 1 == end or ordered[index + 1].start - group_start > ONSET_GROUP
+            end_group = index + 1 == end or ordered[index + 1].start - group_start > onset_group
             states = {}
             for state in frontier:
                 ringing = tuple((idx, location) for idx, location in state.active if ordered[idx].end > event.start + 1e-8)
-                occupied = tuple(location for _, location in ringing)
                 group = () if new_group else state.group
                 skip = State(state.cost + event.confidence * 2, state.missed + 1, state.anchor,
                              ringing, state.last, group, previous=state)
                 options = [skip]
                 for location in positions[event.pitch]:
-                    sounding = occupied + (location,)
+                    string, fret = location
+                    held = tuple((idx, loc) for idx, loc in ringing
+                                 if loc[0] != string or event.start - ordered[idx].start <= onset_group
+                                 or ordered[idx].end - event.start > release_tolerance)
+                    sounding = tuple(loc for _, loc in held) + (location,)
                     if not physically_playable(sounding, settings.instrument):
                         continue
-                    string, fret = location
                     pressed = [value for _, value in sounding if value]
                     anchor = state.anchor
                     if pressed:
@@ -137,6 +145,8 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                     effort = 1.35 if settings.instrument == "bass" else 1.0
                     movement = effort * weights.movement * abs(anchor - state.anchor) / (1 + 3 * gap)
                     preference = weights.position * (0.65 * fret + 0.35 * anchor)
+                    if location == evidence:
+                        preference -= evidence_weight
                     if fret == 0:
                         preference += weights.open_string + (1.7 if event.bend else 0)
                     if fret > 12 and settings.instrument == "acoustic":
@@ -151,8 +161,10 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                                                    for tech in ordered[last_index].techniques if tech in LINKS)
                     chord = group + (location,)
                     harmony = -weights.scale * scale_window(tuning, scale, anchor)
-                    cost = state.cost + movement + preference + weights.stretch * max(0, span - 2) ** 2 + transition + harmony
-                    options.append(State(cost, state.missed, anchor, ringing + ((index, location),),
+                    release_cost = 0.9 if len(held) < len(ringing) else 0
+                    cost = (state.cost + movement + preference + weights.stretch * max(0, span - 2) ** 2
+                            + transition + harmony + release_cost)
+                    options.append(State(cost, state.missed, anchor, held + ((index, location),),
                                          (index, location), chord, (index, location), state))
                 for option in options:
                     if end_group:
@@ -186,7 +198,8 @@ def render_arrangement(events: list[Detection], decisions: list[tuple[int, Locat
         target_location = target[1] if target and target[0] - event.end <= 0.6 else None
         techniques = tuple(tech for tech in event.techniques if tech not in LINKS
                            or matching_link(tech, location, target_location))
-        notes.append(Note(start=event.start, end=event.end, string=location[0], fret=location[1],
+        end = min(event.end, target[0]) if target else event.end
+        notes.append(Note(start=event.start, end=end, string=location[0], fret=location[1],
                           confidence=event.confidence, bend=event.bend, techniques=techniques))
         techniques_out += len(techniques)
         next_on_string[location[0]] = (event.start, location)

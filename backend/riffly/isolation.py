@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -38,7 +38,7 @@ class TranscribeStem(BaseModel):
 
 
 class Isolation:
-    def __init__(self, jobs: Jobs):
+    def __init__(self, jobs: Jobs, inference_lock=None):
         configured = os.getenv("RIFFLY_ISOLATION_MODELS")
         self.models_dir = Path(configured).resolve() if configured else None
         self.device = os.getenv("RIFFLY_ISOLATION_DEVICE", "cpu")
@@ -47,6 +47,7 @@ class Isolation:
         if self.device not in {"cpu", "cuda"} or not 1 <= self.threads <= 16:
             raise ValueError("Configuración del dispositivo o hilos de aislamiento inválida.")
         self.jobs = jobs
+        self.inference_lock = inference_lock or Lock()
         self.root = jobs.root / "isolation"
         self.stop = Event()
         self.wake = Event()
@@ -56,8 +57,41 @@ class Isolation:
             return {}
         return {key: model for key, model in MODELS.items()
                 if (not model.experimental or (self.device == "cuda" and self.experimental))
+                and (key != "demucs-6s-cpu" or self.device == "cuda")
                 and (not model.cuda_only or self.device == "cuda")
                 and all((self.models_dir / name).is_file() for name in model.files)}
+
+    def device_for(self, model):
+        return "cpu" if model == "demucs-6s-cpu" else self.device
+
+    def options(self):
+        return [{"id": key, "label": model.label, "stems": model.stems, "device": self.device_for(key)}
+                for key, model in self.available().items()]
+
+    def find(self, job_id):
+        with self.jobs.connection() as db:
+            row = db.execute("SELECT * FROM isolation_jobs WHERE id=?", (str(job_id),)).fetchone()
+        return self.serialize(row)
+
+    def wait_for_stem(self, audio, name, model, stem, progress, stop):
+        if model not in self.available():
+            raise AudioError("El modelo de aislamiento ya no está disponible. Selecciona otro modelo.")
+        job = self.submit(audio, name, model)
+        while True:
+            if job["status"] == "ready":
+                path = self.root / job["id"] / f"{stem}.wav"
+                if path.is_file():
+                    return path, MODELS[model].label
+                raise AudioError("La pista aislada guardada no está disponible.")
+            if job["status"] == "failed":
+                raise AudioError(job["error"] or "Falló el aislamiento local.")
+            detail = MODELS[model].label
+            if job["status"] == "queued":
+                detail += " · esperando al motor local"
+            progress("separating", detail=detail, fraction=job["progress"], stage_eta=job["eta"])
+            if stop.wait(0.5):
+                raise InterruptedError("Transcription stopped")
+            job = self.find(job["id"])
 
     def prepare(self):
         self.root.mkdir(exist_ok=True)
@@ -131,7 +165,10 @@ class Isolation:
                 self.wake.wait(1)
                 continue
             try:
-                self.run(job)
+                with self.inference_lock:
+                    if self.stop.is_set():
+                        return
+                    self.run(job)
             except Exception:
                 if self.stop.is_set():
                     # Preserve the input for the next worker when the app shuts down.
@@ -158,7 +195,7 @@ class Isolation:
             raise RuntimeError("Model weights missing")
         command = [sys.executable, "-m", f"{__package__}.isolation_engine", job["model"],
                    str(folder / "input.wav"), str(folder), "--models", str(self.models_dir),
-                   "--device", self.device, "--threads", str(self.threads), "--stems", *model.stems]
+                   "--device", self.device_for(job["model"]), "--threads", str(self.threads), "--stems", *model.stems]
         # A separate process releases all model RAM and VRAM after each job.
         with (
             (folder / "progress.jsonl").open("w+", encoding="utf-8") as log,
@@ -202,11 +239,10 @@ class Isolation:
         router = APIRouter(prefix="/api/isolation")
 
         def find(isolation_id):
-            with self.jobs.connection() as db:
-                row = db.execute("SELECT * FROM isolation_jobs WHERE id=?", (str(isolation_id),)).fetchone()
-            if row is None:
+            job = self.find(isolation_id)
+            if job is None:
                 raise HTTPException(404, "El aislamiento no existe.")
-            return self.serialize(row)
+            return job
 
         def stem_file(isolation_id, stem):
             job = find(isolation_id)
@@ -216,8 +252,7 @@ class Isolation:
 
         @router.get("/models")
         def models():
-            return [{"id": key, "label": model.label, "stems": model.stems, "device": self.device}
-                    for key, model in self.available().items()]
+            return self.options()
 
         @router.get("/jobs")
         def history():

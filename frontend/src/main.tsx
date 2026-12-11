@@ -13,6 +13,8 @@ interface Capabilities {
   separator: string | null;
   original_transcriber: string | null;
   isolated_stems: ('guitar' | 'bass')[];
+  local_models: IsolationModel[];
+  local_transcriber?: string | null;
 }
 
 function Upload({ onJob }: { onJob: (job: Job) => void }) {
@@ -21,12 +23,18 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const [video, setVideo] = useState<{ url: string; segment: Segment } | null>(null);
   const [track, setTrack] = useState<Track>('guitar');
   const [separate, setSeparate] = useState(false);
+  const [pickedModel, setPickedModel] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [sending, setSending] = useState(false);
   const [hovering, setHovering] = useState(false);
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const canSeparate = capabilities?.isolated_stems.includes(track === 'bass' ? 'bass' : 'guitar') ?? false;
+  const models = (capabilities?.local_models ?? []).filter(model =>
+    model.stems.includes(track === 'bass' ? 'bass' : 'guitar') && (model.id !== 'demucs-6s' || model.device === 'cpu'));
+  const defaultModel = source === 'youtube' ? models[0]?.id ?? '' : '';
+  const isolation = pickedModel === '' || models.some(model => model.id === pickedModel) ? pickedModel ?? '' : defaultModel;
+  const remoteIsolation = !isolation && canSeparate && separate;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,7 +59,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
     event.preventDefault();
     if ((source === 'file' && !file) || (source === 'youtube' && !video)) return;
     const form = new FormData(event.currentTarget);
-    form.set('separate', String(canSeparate && separate));
+    form.set('separate', String(remoteIsolation));
+    if (isolation) form.set('isolation_model', isolation);
     if (!form.get('bpm')) form.delete('bpm');
     setSending(true);
     setError('');
@@ -60,7 +69,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
         onJob(await request<Job>('/youtube/jobs', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url: video.url, ...video.segment, track,
-            separate: canSeparate && separate, bpm: form.get('bpm') ? Number(form.get('bpm')) : null }),
+            separate: remoteIsolation, isolation_model: isolation || null,
+            bpm: form.get('bpm') ? Number(form.get('bpm')) : null }),
         }));
       } else if (file) {
         form.set('audio', file);
@@ -82,9 +92,9 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
       <div className="setup-header"><h2>Nueva transcripción</h2><ArrowDownRight size={20} /></div>
       <div className="source-options" aria-label="Origen del audio">
         <button className="toolbar-button" type="button" aria-pressed={source === 'file'}
-          onClick={() => { setSource('file'); setError(''); }}>Archivo de audio</button>
+          onClick={() => { setSource('file'); setPickedModel(null); setError(''); }}>Archivo de audio</button>
         <button className="toolbar-button" type="button" aria-pressed={source === 'youtube'}
-          onClick={() => { if (source !== 'youtube') setVideo(null); setSource('youtube'); setError(''); }}>YouTube</button>
+          onClick={() => { if (source !== 'youtube') { setVideo(null); setPickedModel(null); } setSource('youtube'); setError(''); }}>YouTube</button>
       </div>
       {source === 'file' ? <>
       <input ref={input} type="file" id="audio-upload" className="visually-hidden" tabIndex={-1}
@@ -108,12 +118,21 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
         </select></label>
         <label>Tempo de la tablatura<input name="bpm" type="number" min="40" max="240" placeholder="Automático" /></label>
       </div>
-      {(track === 'lead' || track === 'rhythm') && <p className="role-help">El resultado es una estimación a partir de la pista de guitarra.</p>}
-      {canSeparate && <label className="check"><input type="checkbox" checked={separate}
+      {(track === 'lead' || track === 'rhythm') && <p className="role-help">{isolation
+        ? 'Se conserva la guitarra completa y se aplica la digitación del estilo elegido.'
+        : 'El resultado es una estimación a partir de la pista de guitarra.'}</p>}
+      {models.length > 0 && <label>Aislamiento de instrumentos<select value={isolation}
+        onChange={event => setPickedModel(event.target.value)}>
+        {models.map(model => <option key={model.id} value={model.id}>{model.label} · {model.device === 'cuda' ? 'GPU' : 'CPU'}</option>)}
+        <option value="">Sin aislamiento local</option>
+      </select></label>}
+      {!isolation && canSeparate && <label className="check"><input type="checkbox" checked={separate}
         onChange={event => setSeparate(event.target.checked)} /> Aislar el instrumento de la mezcla</label>}
-      {capabilities && <p className="provider-help">El audio se enviará a {capabilities.transcriber}
-        {canSeparate && separate ? ` y a los separadores que hagan falta (${capabilities.separator}).` : '.'}
-        {canSeparate && separate && capabilities.original_transcriber &&
+      {capabilities && isolation && capabilities.local_transcriber &&
+        <p className="provider-help">La pista se aislará y transcribirá en este equipo con {capabilities.local_transcriber}.</p>}
+      {capabilities && !(isolation && capabilities.local_transcriber) && <p className="provider-help">{isolation ? 'La pista aislada' : 'El audio'} se enviará a {capabilities.transcriber}
+        {remoteIsolation ? ` y a los separadores que hagan falta (${capabilities.separator}).` : '.'}
+        {remoteIsolation && capabilities.original_transcriber &&
           ` Si falla el aislamiento, el audio original se enviará a ${capabilities.original_transcriber}.`}
         {' Usa grabaciones que puedas compartir.'}</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
@@ -246,6 +265,7 @@ function App() {
             {current.warning && <p>{current.warning}</p>}
             {current.error ? <p>{current.error}</p> : <>
               <progress max={100} value={current.progress} aria-label="Progreso de transcripción" />
+              {current.eta != null && <p>Tiempo restante aproximado · <time>{timecode(Math.ceil(current.eta))}</time></p>}
               <p>El trabajo se ejecuta en segundo plano. Puedes volver a abrirlo desde el historial.</p>
             </>}
           </div>

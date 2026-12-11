@@ -124,7 +124,7 @@ def format_error(error: Exception, service: str) -> ProviderError:
     return ProviderError(f"No se pudo completar la conexión con {service}.", retryable=True)
 
 
-def decode_muscriptor(lines, instruments, track: Track, duration: float) -> Transcription:
+def decode_muscriptor(lines, instruments, track: Track, duration: float, progress=None) -> Transcription:
     active = {}
     notes = []
     pitches = pitch_range(track)
@@ -145,6 +145,8 @@ def decode_muscriptor(lines, instruments, track: Track, duration: float) -> Tran
                 end = min(duration, float(data["end_time"]))
                 if pitch in pitches and 0 <= start < duration and end - start >= 0.025:
                     notes.append(Detection(start=start, end=end, pitch=pitch, confidence=1))
+        elif data["type"] == "progress" and progress is not None and data.get("total", 0) > 0:
+            progress(min(1, max(0, data["completed"] / data["total"])))
         elif data["type"] == "transcription_complete":
             bpm = (data.get("beat_grid") or {}).get("bpm")
             return Transcription(notes, round(bpm) if bpm and 40 <= bpm <= 240 else None)
@@ -158,7 +160,7 @@ class MuScriptor:
         self.base = base.rstrip("/")
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
-    def transcribe(self, audio: Path, track: Track, duration: float) -> Transcription:
+    def transcribe(self, audio: Path, track: Track, duration: float, *, progress=None) -> Transcription:
         filename, mime = media_name(audio)
         instruments = BASSES if track == "bass" else GUITARS
         fields = {"instruments": instruments, "detect_tempo": "best-effort"}
@@ -173,7 +175,7 @@ class MuScriptor:
                             time.sleep(2)
                             continue
                         response.raise_for_status()
-                        return decode_muscriptor(response.iter_lines(), instruments, track, duration)
+                        return decode_muscriptor(response.iter_lines(), instruments, track, duration, progress)
         except httpx.HTTPError as error:
             raise format_error(error, self.name) from error
         except (ValueError, KeyError, TypeError) as error:

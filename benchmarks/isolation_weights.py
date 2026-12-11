@@ -19,6 +19,8 @@ CUDA_FILES = (
      "83472bbf125774af5282d2e0b86df89eaf2dd45e8a4ec8d68e820ebf3e42a83c"),
     ("becruily/mel-band-roformer-guitar", "config_guitar_becruily.yaml",
      "b681c3f886251b04b666b3f06e87ce65d7ec610e40b5d75915c01782e5444b0e"),
+    ("cstr/tabcnn-onnx", "tabcnn-gpfx.onnx",
+     "8d9ce59157bdab37fb4816d32d7f29f3da0cdbf3c7876707c819af4d1f88e6b7"),
 )
 QUALITY_FILES = (
     ("dshdaaf/separation-models", "bs-roformer-6s.ckpt",

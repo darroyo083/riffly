@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .fingering import finger_notes
 from .music import Detection, FingeringSettings, Score, Track, default_fingering
-from .providers import ProviderError, RemoteProviders
+from .providers import MuScriptor, ProviderError, RemoteProviders
 
 MAX_SECONDS = 600
 LOGGER = logging.getLogger(__name__)
@@ -60,8 +60,14 @@ def filter_role(events: list[Detection], track: Track) -> list[Detection]:
             if len(group) > 1 or event.pitch <= 59]
 
 
+def notes_for_job(events: list[Detection], job: dict) -> list[Detection]:
+    # Local separators provide the complete guitar stem. Use lead/rhythm as
+    # fingering modes without deleting attacks based on a guessed role.
+    return events if job.get("isolation_model") else filter_role(events, job["track"])
+
+
 def arrange_score(events: list[Detection], bpm: int, settings: FingeringSettings) -> Score:
-    arrangement = finger_notes(events, settings)
+    arrangement = finger_notes(events, settings, onset_group=min(0.018, 60 / bpm / 20))
     return Score(bpm=bpm, notes=arrangement.notes, fingering=settings,
                  unplaced_notes=arrangement.unplaced_notes, unplaced_techniques=arrangement.unplaced_techniques)
 
@@ -138,23 +144,50 @@ def isolate(audio: Path, folder: Path, stem: str, duration: float, progress,
 
 
 def transcribe(folder: Path, source: Path, job: dict, progress,
-               providers: RemoteProviders | None = None):
+               providers: RemoteProviders | None = None, local_stem=None, local_transcriber=None):
     providers = providers or RemoteProviders.from_env()
     original, duration = prepare_playback(folder, source, job)
+    if local_stem is not None:
+        progress("decoding", audio_duration=duration)
     compact = folder / "provider-input.mp3"
     warning = isolated_by = None
     try:
-        input_audio = compact_audio(source if source.is_file() else original, compact)
         target = None
-        if job["separate"]:
-            stem = "bass" if job["track"] == "bass" else "guitar"
+        stem = "bass" if job["track"] == "bass" else "guitar"
+        if local_stem is not None:
+            target, isolated_by = local_stem(original, stem, progress)
+            saved = folder / f"{stem}.wav"
+            saved.unlink(missing_ok=True)
+            try:
+                saved.hardlink_to(target)
+            except OSError:
+                shutil.copyfile(target, saved)
+            target = saved
+            input_audio = target if local_transcriber else compact_audio(target, compact)
+        else:
+            input_audio = compact_audio(source if source.is_file() else original, compact)
+        if job["separate"] and local_stem is None:
             target, isolated_by = isolate(input_audio, folder, stem, duration, progress, providers)
             if target is None:
                 warning = "No se pudo aislar el instrumento con los proveedores disponibles. La tablatura usa el audio original."
-        transcriber = (providers.original_transcription or providers.transcription) if warning else providers.transcription
+        transcriber = local_transcriber or ((providers.original_transcription or providers.transcription)
+                                            if warning else providers.transcription)
         progress("detecting", detail=transcriber.name, warning=warning)
-        result = transcriber.transcribe(target or input_audio, job["track"], duration)
-        if target is not None and not result.notes:
+        transcription_audio = input_audio if local_stem else target or input_audio
+        if local_transcriber:
+            result = transcriber.transcribe(
+                transcription_audio, job["track"], duration, tempo_audio=original,
+                progress=lambda fraction, detail: progress("detecting", detail=detail, fraction=fraction),
+            )
+        elif isinstance(transcriber, MuScriptor) and local_stem:
+            result = transcriber.transcribe(transcription_audio, job["track"], duration,
+                                            progress=lambda fraction: progress("detecting", detail=transcriber.name,
+                                                                               fraction=fraction))
+        else:
+            result = transcriber.transcribe(transcription_audio, job["track"], duration)
+        if local_stem is not None and not result.notes:
+            raise AudioError("El transcriptor no detectó notas en la pista aislada. Puedes elegir otro modelo y volver a intentarlo.")
+        if local_stem is None and target is not None and not result.notes:
             warning = "El modelo no detectó notas en la pista aislada. El borrador usa el audio original."
             transcriber = providers.original_transcription or providers.transcription
             progress("detecting", detail=transcriber.name, warning=warning)
@@ -164,6 +197,6 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
     finally:
         compact.unlink(missing_ok=True)
     progress("arranging", warning=warning)
-    score = arrange_score(filter_role(result.notes, job["track"]), job["bpm"] or result.bpm or 120,
+    score = arrange_score(notes_for_job(result.notes, job), job["bpm"] or result.bpm or 120,
                           default_fingering(job["track"]))
     return duration, score, warning, result.notes, isolated_by

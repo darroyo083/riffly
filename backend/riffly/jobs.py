@@ -47,7 +47,8 @@ class Jobs:
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
             for name, kind in (("started", "REAL"), ("finished", "REAL"), ("detail", "TEXT"),
-                               ("isolated_by", "TEXT")):
+                               ("isolated_by", "TEXT"), ("isolation_model", "TEXT"),
+                               ("work_progress", "REAL"), ("eta_at", "REAL")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
                     if name == "isolated_by":
@@ -73,22 +74,26 @@ class Jobs:
         job["has_isolated"] = bool(job.get("isolated_by"))
         start = job.get("started")
         job["elapsed"] = max(0, (job.get("finished") or time.time()) - start) if start is not None else None
-        job["progress"] = STAGES[job["status"]]
+        measured = job.pop("work_progress", None)
+        job["progress"] = measured if measured is not None else STAGES[job["status"]]
+        eta = job.pop("eta_at", None)
+        job["eta"] = eta - time.time() if eta is not None and eta > time.time() else None
         return job
 
     def create(self, job):
         with self.connection() as db:
-            db.execute("INSERT INTO jobs(id,name,extension,track,separate,bpm,created) "
-                       "VALUES (:id,:name,:extension,:track,:separate,:bpm,:created)", job)
+            db.execute("INSERT INTO jobs(id,name,extension,track,separate,bpm,created,isolation_model) "
+                       "VALUES (:id,:name,:extension,:track,:separate,:bpm,:created,:isolation_model)",
+                       {"isolation_model": None} | job)
         return self.get(job["id"])
 
     def create_import(self, job):
         with self.connection() as db:
             row = db.execute("""
-                INSERT INTO jobs(id,name,extension,track,separate,bpm,created,origin,cache_key)
-                VALUES (:id,:name,:extension,:track,:separate,:bpm,:created,:origin,:cache_key)
+                INSERT INTO jobs(id,name,extension,track,separate,bpm,created,origin,cache_key,isolation_model)
+                VALUES (:id,:name,:extension,:track,:separate,:bpm,:created,:origin,:cache_key,:isolation_model)
                 ON CONFLICT DO NOTHING RETURNING *
-            """, job).fetchone()
+            """, {"isolation_model": None} | job).fetchone()
             if row:
                 return self.serialize(row) | {"reused": False}
             existing = db.execute("SELECT * FROM jobs WHERE cache_key=? AND status NOT IN ('failed','deleting')",
@@ -102,7 +107,7 @@ class Jobs:
     def list(self):
         with self.connection() as db:
             rows = db.execute("SELECT id,name,track,separate,bpm,created,status,duration,error,warning,revision,origin,"
-                              "started,finished,detail,isolated_by,NULL AS score FROM jobs "
+                              "started,finished,detail,isolated_by,isolation_model,work_progress,eta_at,NULL AS score FROM jobs "
                               "WHERE status <> 'deleting' ORDER BY created DESC")
             return [self.serialize(row) for row in rows]
 
@@ -111,23 +116,33 @@ class Jobs:
             row = db.execute("SELECT detections FROM jobs WHERE id=?", (job_id,)).fetchone()
             return row["detections"] if row is not None else None
 
+    def matching_imports(self, origin, excluding):
+        with self.connection() as db:
+            return [row["id"] for row in db.execute("""
+                SELECT id FROM jobs WHERE id<>? AND status IN ('ready', 'failed')
+                AND json_extract(origin, '$.video_id')=? AND json_extract(origin, '$.start')=?
+                AND json_extract(origin, '$.end')=? ORDER BY created DESC
+            """, (excluding, origin["video_id"], origin["start"], origin["end"]))]
+
     def claim(self):
         with self.connection() as db:
             row = db.execute("""
-                UPDATE jobs SET status='decoding',started=?,finished=NULL,detail=NULL
+                UPDATE jobs SET status='decoding',started=?,finished=NULL,detail=NULL,work_progress=NULL,eta_at=NULL
                 WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY created LIMIT 1)
                 RETURNING *
             """, (time.time(),)).fetchone()
             return self.serialize(row)
 
     def set_stage(self, job_id, stage, *, duration=None, score=None, error=None, warning=None,
-                  detections=None, detail=None, isolated_by=None):
+                  detections=None, detail=None, isolated_by=None, work_progress=None, eta=None):
         with self.connection() as db:
             bpm = json.loads(score)["bpm"] if score is not None else None
             finished = time.time() if stage in {"ready", "failed"} else None
             db.execute("UPDATE jobs SET status=?,duration=?,score=?,error=?,warning=COALESCE(?,warning),"
-                       "bpm=COALESCE(?,bpm),detections=COALESCE(?,detections),detail=?,finished=?,isolated_by=? WHERE id=?",
-                       (stage, duration, score, error, warning, bpm, detections, detail, finished, isolated_by, job_id))
+                       "bpm=COALESCE(?,bpm),detections=COALESCE(?,detections),detail=?,finished=?,isolated_by=?,"
+                       "work_progress=?,eta_at=? WHERE id=?",
+                       (stage, duration, score, error, warning, bpm, detections, detail, finished, isolated_by,
+                        work_progress, time.time() + eta if eta is not None else None, job_id))
 
     def retry(self, job_id, cache_key=None):
         with self.connection() as db:
@@ -145,7 +160,7 @@ class Jobs:
                     return "reused", self.serialize(existing)
             queued = db.execute("""
                 UPDATE jobs SET status='queued', started=NULL, finished=NULL, error=NULL, warning=NULL, detail=NULL,
-                                duration=NULL, score=NULL, isolated_by=NULL, cache_key=?
+                                duration=NULL, score=NULL, isolated_by=NULL, cache_key=?,work_progress=NULL,eta_at=NULL
                 WHERE id=? RETURNING *
             """, (cache_key, job_id)).fetchone()
             return "queued", self.serialize(queued)

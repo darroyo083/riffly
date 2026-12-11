@@ -1,0 +1,62 @@
+"""Read string and fret evidence from the CC BY GuitarProFX TabCNN export."""
+
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+
+
+def tabcnn_notes(audio, model_path):
+    import librosa
+    import numpy as np
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    session = ort.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
+    mono, _ = librosa.load(audio, sr=22050)
+    cqt = np.abs(librosa.cqt(mono, sr=22050, hop_length=512, n_bins=192, bins_per_octave=24))
+    db = librosa.amplitude_to_db(cqt, ref=np.max)
+    features = (db - db.min()) / max(1e-9, db.max() - db.min())
+    padded = np.pad(features, ((0, 0), (4, 4)))
+    windows = np.lib.stride_tricks.sliding_window_view(padded, 9, axis=1).transpose(1, 0, 2)
+    classes = []
+    for start in range(0, len(windows), 64):
+        frames = windows[start:start + 64, :, :, None].astype(np.float32)
+        classes.append(session.run(None, {"input": frames})[0].argmax(axis=2))
+    frets = np.concatenate(classes)
+    step = 512 / 22050
+    duration = len(mono) / 22050
+    notes = []
+    for string, base_pitch in enumerate((40, 45, 50, 55, 59, 64)):
+        values = np.pad(frets[:, string], (0, 1))
+        changes = np.flatnonzero(np.diff(values, prepend=0))
+        for start, end in zip(changes[:-1], changes[1:]):
+            fret = int(values[start]) - 1
+            onset = float(start * step)
+            if fret >= 0 and onset < duration:
+                notes.append({"start": onset, "end": min(duration, float(end * step)), "pitch": base_pitch + fret,
+                              "fret": fret, "string": 6 - string})
+    return notes
+
+
+def add_position_evidence(detections, tablature):
+    by_pitch = defaultdict(list)
+    for index, note in enumerate(tablature):
+        by_pitch[note["pitch"]].append((note["start"], index))
+    for group in by_pitch.values():
+        group.sort()
+    candidates = []
+    for index, note in enumerate(detections):
+        onset = note["start"]
+        group = by_pitch[note["pitch"]]
+        left = bisect_left(group, (onset - 0.05, -1))
+        right = bisect_right(group, (onset + 0.05, len(tablature)))
+        candidates.extend((abs(time - onset), index, j) for time, j in group[left:right])
+    assigned = set()
+    used = set()
+    for _, index, j in sorted(candidates):
+        if index in assigned or j in used:
+            continue
+        assigned.add(index)
+        used.add(j)
+        detections[index]["position_hint"] = [tablature[j]["string"], tablature[j]["fret"]]
+    return detections

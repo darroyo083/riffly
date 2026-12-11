@@ -43,6 +43,7 @@ export interface Job {
   warning: string | null;
   detail: string | null;
   elapsed: number | null;
+  eta?: number | null;
   has_isolated: boolean;
   isolated_by: string | null;
   revision: number;
