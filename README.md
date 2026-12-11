@@ -1,6 +1,6 @@
 # Riffly
 
-Riffly convierte grabaciones en borradores editables de tablatura de guitarra y bajo. Se puede practicar sobre la grabación original o sobre una pista aislada y exportar a Guitar Pro 7 o MIDI. El perfil CUDA puede aislar y transcribir en el mismo trabajo con modelos locales. [Instalación del aislamiento local](docs/aislamiento-local.md) · [Evaluación de la transcripción](docs/transcripcion.md) · [Modo de práctica y revisión de Renacer](docs/practica.md)
+Riffly convierte grabaciones en borradores editables de tablatura de guitarra y bajo. Se puede practicar sobre la grabación original o sobre una pista aislada y exportar a Guitar Pro 7 o MIDI. El perfil CUDA puede aislar y transcribir en el mismo trabajo con modelos locales. [Instalación del aislamiento local](docs/aislamiento-local.md) · [Evaluación de la transcripción](docs/transcripcion.md) · [Comparativa de detectores locales](docs/precision-musical.md) · [Modo de práctica y revisión de Renacer](docs/practica.md)
 
 ## Inicio rápido
 
