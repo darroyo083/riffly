@@ -5,6 +5,8 @@ const pitchNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 
 const effects: Record<Technique, string> = {
   slide: 'ss', legato_slide: 'sl', vibrato: 'v', hammer_on: 'h', pull_off: 'h', palm_mute: 'pm',
 };
+export type NotationMode = 'precise' | 'practice';
+const PRACTICE_TOLERANCE = 0.035;
 
 export function notationResolution(draft: Draft): number {
   const ordered = [...draft.notes].sort((a, b) => a.start - b.start);
@@ -27,22 +29,58 @@ export function notationResolution(draft: Draft): number {
   return 256;
 }
 
-export function toAlphaTex(draft: Draft, track: Track, duration: number, resolution = notationResolution(draft)): string {
+function practiceGrid(value: number, rate: number, minimum: number, maximum: number, resolution: number) {
+  for (const denominator of [8, 16, 32, 64, 128, 256]) {
+    if (denominator > resolution) break;
+    const step = resolution / denominator;
+    const slot = Math.round(value * rate / step) * step;
+    if (slot >= minimum && slot <= maximum && Math.abs(slot / rate - value) <= PRACTICE_TOLERANCE) return slot;
+  }
+  return Math.max(minimum, Math.min(maximum, Math.round(value * rate)));
+}
+
+export function toAlphaTex(draft: Draft, track: Track, duration: number, resolution = notationResolution(draft),
+  mode: NotationMode = 'precise'): string {
   const slotsPerBar = resolution;
   const rhythmicValues = Array.from({ length: Math.log2(resolution) + 1 }, (_, index) => resolution / 2 ** index);
   const slotsPerSecond = draft.bpm * resolution / 240;
   const total = Math.max(slotsPerBar, Math.ceil(duration * slotsPerSecond / slotsPerBar) * slotsPerBar);
   const starts = new Map<number, Note[]>();
   const ends = new Map<number, Note[]>();
-  const lastOnString = new Map<number, number>();
+  const lastOnString = new Map<number, { slot: number; index: number }>();
+  const timeline: { note: Note; start: number; end: number }[] = [];
+  let groupTime = Number.NEGATIVE_INFINITY;
+  let groupSlot = -1;
+  let previousSlot = -1;
   for (const note of [...draft.notes].sort((a, b) => a.start - b.start)) {
     const rounded = Math.round(note.start * slotsPerSecond);
-    const start = Math.min(total - 1, Math.max(rounded, (lastOnString.get(note.string) ?? -1) + 1));
-    lastOnString.set(note.string, start);
-    const end = Math.max(start + 1, Math.round(note.end * slotsPerSecond));
+    const prior = lastOnString.get(note.string);
+    const separateAttack = note.start - groupTime > 0.018;
+    let start = Math.min(total - 1, Math.max(rounded, (prior?.slot ?? -1) + 1));
+    let end = Math.max(start + 1, Math.round(note.end * slotsPerSecond));
+    if (mode === 'practice') {
+      const minimum = Math.min(total - 1, Math.max(previousSlot, groupSlot + Number(separateAttack),
+        (prior?.slot ?? -1) + 1));
+      const maximum = Math.max(minimum, Math.min(total - 1, Math.ceil(note.end * slotsPerSecond) - 1));
+      start = practiceGrid(note.start, slotsPerSecond, minimum, maximum, resolution);
+      end = practiceGrid(note.end, slotsPerSecond, start + 1, total, resolution);
+      if (prior) timeline[prior.index].end = Math.min(timeline[prior.index].end, start);
+      if (separateAttack) {
+        groupTime = note.start;
+        groupSlot = start;
+      }
+      previousSlot = start;
+    }
+    lastOnString.set(note.string, { slot: start, index: timeline.length });
+    timeline.push({ note, start, end });
+  }
+  for (const { note, start, end } of timeline) {
     starts.set(start, [...(starts.get(start) ?? []), note]);
     ends.set(end, [...(ends.get(end) ?? []), note]);
   }
+  const figures = rhythmicValues.flatMap(size => mode === 'practice' && size >= 2
+    ? [{ size: size * 1.5, noteValue: size, dotted: true }, { size, noteValue: size, dotted: false }]
+    : [{ size, noteValue: size, dotted: false }]);
   const boundaries = new Set([0, ...starts.keys(), ...ends.keys()]);
   for (let slot = slotsPerBar; slot <= total; slot += slotsPerBar) boundaries.add(slot);
   const points = [...boundaries].sort((a, b) => a - b);
@@ -61,7 +99,7 @@ export function toAlphaTex(draft: Draft, track: Track, duration: number, resolut
       attacks.add(note);
     }
     let remaining = points[index + 1] - slot;
-    for (const size of rhythmicValues) {
+    for (const { size, noteValue, dotted } of figures) {
       if (size > remaining) continue;
       const notes = [...active.values()].map(note => {
         if (!attacks.has(note)) return `-.${note.string}`;
@@ -70,7 +108,7 @@ export function toAlphaTex(draft: Draft, track: Track, duration: number, resolut
         return `${note.fret}.${note.string}${properties.size ? `{${[...properties].join(' ')}}` : ''}`;
       });
       const token = notes.length === 0 ? 'r' : notes.length === 1 ? notes[0] : `(${notes.join(' ')})`;
-      beats.push(`:${slotsPerBar / size} ${token}`);
+      beats.push(`:${slotsPerBar / noteValue} ${token}${dotted ? ' {d}' : ''}`);
       attacks.clear();
       remaining -= size;
     }
@@ -85,9 +123,10 @@ export function toAlphaTex(draft: Draft, track: Track, duration: number, resolut
   return `\\tempo ${draft.bpm} \\track "${trackNames[track]}" \\staff {tabs} \\instrument ${instrument} \\tuning (${tuning}) . ${bars.join(' | ')}`;
 }
 
-export function parseScore(draft: Draft, track: Track, duration: number, title: string) {
+export function parseScore(draft: Draft, track: Track, duration: number, title: string, mode: NotationMode = 'precise') {
   const settings = new Settings();
-  const score = importer.ScoreLoader.loadAlphaTex(toAlphaTex(draft, track, duration), settings);
+  const resolution = mode === 'practice' ? 256 : notationResolution(draft);
+  const score = importer.ScoreLoader.loadAlphaTex(toAlphaTex(draft, track, duration, resolution, mode), settings);
   score.title = title;
   return score;
 }

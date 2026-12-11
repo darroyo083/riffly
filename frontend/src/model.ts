@@ -26,6 +26,7 @@ export interface Draft {
   fingering?: FingeringSettings | null;
   unplaced_notes?: number;
   unplaced_techniques?: number;
+  out_of_range_notes?: number | null;
 }
 
 export interface Job {
@@ -46,6 +47,7 @@ export interface Job {
   eta?: number | null;
   has_isolated: boolean;
   isolated_by: string | null;
+  transcribed_by?: string | null;
   revision: number;
   has_detections?: boolean;
   origin?: { video_id: string; start: number; end: number; credit?: string; license_url?: string } | null;

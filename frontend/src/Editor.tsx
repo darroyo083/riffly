@@ -1,8 +1,8 @@
 import { DownloadSimple, FloppyDisk, Plus, Trash } from '@phosphor-icons/react';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { defaultFingering, links, request, techniqueNames, timecode, titleFor, trackNames, type Draft, type Job, type Note, type Technique } from './model';
 import { FingeringPanel } from './FingeringPanel';
-import { exportScore, parseScore } from './notation';
+import { exportScore, parseScore, type NotationMode } from './notation';
 import { ScoreView } from './ScoreView';
 import { Transport } from './Transport';
 
@@ -17,15 +17,54 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const [error, setError] = useState('');
   const [page, setPage] = useState(0);
   const [edit, setEdit] = useState<{ index: number; note: Note } | null>(null);
+  const [zoom, setZoom] = useState(1.05);
+  const [notation, setNotation] = useState<NotationMode>('practice');
+  const [follow, setFollow] = useState(true);
+  const [showEditor, setShowEditor] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const workspace = useRef<HTMLElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const title = titleFor(job.name);
   const duration = job.duration ?? 0;
   const strings = (draft.fingering ?? defaultFingering(job.track)).tuning.length;
   const busy = saving || regenerating;
   const parsed = useMemo(() => {
-    try { return { score: parseScore(draft, job.track, duration, title), failed: false }; }
+    try { return { score: parseScore(draft, job.track, duration, title, notation), failed: false }; }
     catch { return { score: null, failed: true }; }
-  }, [draft, duration, job.track, title]);
+  }, [draft, duration, job.track, title, notation]);
+
+  useEffect(() => {
+    const changed = () => setFullscreen(document.fullscreenElement === workspace.current);
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    if (document.fullscreenElement === workspace.current && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+    setExpanded(false);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (fullscreen || expanded) {
+      exitFullscreen();
+      return;
+    }
+    const element = workspace.current;
+    if (!element) return;
+    if (element.requestFullscreen) void element.requestFullscreen().catch(() => setExpanded(true));
+    else setExpanded(true);
+  }, [expanded, exitFullscreen, fullscreen]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, [expanded]);
   const update = (score: Draft) => {
     setDraft(score);
     setDirty(true);
@@ -74,7 +113,8 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const download = (format: 'gp' | 'mid') => {
     if (!parsed.score) return;
     try {
-      const bytes = Uint8Array.from(exportScore(parsed.score, format));
+      const score = notation === 'precise' ? parsed.score : parseScore(draft, job.track, duration, title);
+      const bytes = Uint8Array.from(exportScore(score, format));
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       const link = document.createElement('a');
       link.href = url;
@@ -84,12 +124,15 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
     } catch { setError('No se pudo exportar la tablatura.'); }
   };
 
-  return <>
+  return <section ref={workspace} className={expanded ? 'practice-workspace expanded' : 'practice-workspace'}
+    aria-label="Estudio de tablatura">
     <header className="workspace-heading">
       <div><p className="eyebrow">{trackNames[job.track]}</p><h1>{title}</h1>
-        <p className="workspace-meta">{draft.notes.length} notas · {timecode(duration)} · {draft.bpm} BPM
+        <p className="workspace-meta">{draft.notes.length} notas · {timecode(Math.round(duration))} · {draft.bpm} BPM
           {job.elapsed !== null && <> · Procesada en {timecode(job.elapsed)}</>}</p>
-        {job.isolated_by && <p className="workspace-meta">Aislamiento · {job.isolated_by}</p>}</div>
+        {(job.isolated_by || job.transcribed_by) && <p className="workspace-meta">
+          {[job.isolated_by, job.transcribed_by].filter(Boolean).join(' · ')}
+        </p>}</div>
       <div className="export-actions">
         <button className="button secondary" onClick={() => download('mid')} disabled={!parsed.score || !draft.notes.length}><DownloadSimple /> MIDI</button>
         <button className="button primary" onClick={() => download('gp')} disabled={!parsed.score || !draft.notes.length}><DownloadSimple /> Guitar Pro</button>
@@ -103,10 +146,43 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
         target="_blank" rel="noreferrer">{job.origin.credit}</a></>}
     </p>}
     {job.reused && <p className="notice" role="status">Se ha recuperado una transcripción anterior de este fragmento.</p>}
-    <Transport job={job} audio={audio} onError={setError} />
+    <div className="practice-toolbar" ref={toolbar}>
+      <Transport job={job} audio={audio} onError={setError}
+        onFullscreen={toggleFullscreen} onExitFullscreen={exitFullscreen} />
+      <div className="score-tools" aria-label="Vista de tablatura">
+        <label className="compact">Notación<select value={notation} aria-label="Notación"
+          onChange={event => setNotation(event.target.value as NotationMode)}>
+          <option value="practice">Práctica</option><option value="precise">Precisa</option>
+        </select></label>
+        <label className="compact">Zoom<select value={zoom} aria-label="Zoom" onChange={event => setZoom(Number(event.target.value))}>
+          {[0.75, 0.9, 1.05, 1.2, 1.4, 1.65].map(value => <option key={value} value={value}>{Math.round(value * 100)} %</option>)}
+        </select></label>
+        <label className="check"><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} />
+          Seguir cursor</label>
+        <div className="view-actions">
+          <button type="button" className="toolbar-button" onClick={toggleFullscreen} aria-pressed={fullscreen || expanded}>
+            {fullscreen || expanded ? 'Salir de pantalla completa' : 'Pantalla completa'}
+          </button>
+          <button type="button" className="toolbar-button" onClick={() => setShowEditor(value => !value)}
+            aria-controls="note-editor" aria-expanded={showEditor}>{showEditor ? 'Ocultar editor' : 'Mostrar editor'}</button>
+          <details className="shortcut-help"><summary>Atajos</summary>
+            <dl>
+              <div><dt><kbd>Espacio</kbd></dt><dd>Reproducir o pausar</dd></div>
+              <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Saltar 5 s</dd></div>
+              <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Ajustar velocidad</dd></div>
+              <div><dt><kbd>L</kbd></dt><dd>Repetir</dd></div>
+              <div><dt><kbd>F</kbd> <kbd>Esc</kbd></dt><dd>Pantalla completa</dd></div>
+            </dl>
+          </details>
+        </div>
+      </div>
+    </div>
     {job.warning && <p className="notice" role="status">{job.warning}</p>}
     {Boolean(draft.unplaced_notes) && <p className="notice" role="status">
-      {draft.unplaced_notes} notas quedaron sin posición viable. Puedes intentar otra afinación con la detección original.
+      {draft.unplaced_notes} notas quedaron fuera de esta digitación.
+      {draft.out_of_range_notes == null
+        ? job.has_detections && ' Regenera desde la detección original para ver el desglose.'
+        : ` ${draft.out_of_range_notes} fuera del registro de la afinación y ${(draft.unplaced_notes ?? 0) - draft.out_of_range_notes} por conflicto entre notas simultáneas.`}
     </p>}
     {Boolean(draft.unplaced_techniques) && <p className="notice" role="status">
       {draft.unplaced_techniques} técnicas de enlace quedaron sin una cuerda común compatible.
@@ -114,8 +190,9 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
     {error && <p className="notice error" role="alert">{error}</p>}
     {parsed.failed && <p className="notice error" role="alert">La notación no pudo construirse a partir del borrador.</p>}
     {!draft.notes.length && <p className="notice">No se detectaron notas para esta pista. Puedes añadirlas o probar otra configuración.</p>}
-    {parsed.score && <ScoreView score={parsed.score} audio={audio} onError={setError} />}
-    <section className="editor" aria-label="Edición de tablatura">
+    {parsed.score && <ScoreView score={parsed.score} audio={audio} workspace={workspace} toolbar={toolbar}
+      zoom={zoom} follow={follow} onError={setError} />}
+    <section id="note-editor" hidden={!showEditor} className="editor" aria-label="Edición de tablatura">
       <div className="editor-heading">
         <div><h2>Editar tablatura</h2><p>Corrige el ritmo, la digitación y los bends del borrador.</p></div>
         <div className="editor-actions">
@@ -202,5 +279,5 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
         </nav>}
       </div>}
     </section>
-  </>;
+  </section>;
 }

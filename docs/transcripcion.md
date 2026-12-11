@@ -19,6 +19,8 @@ Con Dettato, los ataques, alturas y duraciones se extraen del WAV aislado. El te
 
 ## Qué ocurrió en Renacer
 
+Estos resultados corresponden a la primera versión con Dettato. La revisión posterior con digitación en mi bemol y una vista rítmica más legible está en el [informe de práctica](practica.md).
+
 Se usó el WAV de BS-RoFormer-SW de **379,993 s** que ya estaba guardado. La prueba recuperó su mezcla de YouTube y su aislamiento del historial. El WAV y la mezcla tienen la misma duración y el cambio de pista mantiene la posición del reproductor. La canción carece de pistas y tablatura originales de referencia. Los recuentos del tema describen el flujo de Riffly y el acuerdo entre detectores.
 
 | Etapa | Hallazgo |

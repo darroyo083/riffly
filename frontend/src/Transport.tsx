@@ -1,11 +1,15 @@
 import { ArrowCounterClockwise, Pause, Play, Repeat } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { timecode, type Job } from './model';
 
-export function Transport({ job, audio, onError }: {
+const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5];
+
+export function Transport({ job, audio, onError, onFullscreen, onExitFullscreen }: {
   job: Job;
   audio: RefObject<HTMLAudioElement | null>;
   onError: (message: string) => void;
+  onFullscreen: () => void;
+  onExitFullscreen: () => void;
 }) {
   const duration = job.duration ?? 0;
   const [time, setTime] = useState(0);
@@ -31,7 +35,7 @@ export function Transport({ job, audio, onError }: {
     return () => window.clearInterval(timer);
   }, [audio, end, loop, playing, start]);
 
-  const playPause = () => {
+  const playPause = useCallback(() => {
     const media = audio.current;
     if (!media) return;
     if (!media.paused) {
@@ -40,7 +44,46 @@ export function Transport({ job, audio, onError }: {
     }
     if (loop && (media.currentTime < start || media.currentTime >= end)) media.currentTime = start;
     void media.play().catch(() => onError('No se pudo reproducir el archivo.'));
-  };
+  }, [audio, end, loop, onError, start]);
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onExitFullscreen();
+        return;
+      }
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+          (event.target instanceof HTMLElement &&
+            (event.target.isContentEditable || event.target.closest('input, textarea, select')))) return;
+      const media = audio.current;
+      if (!media) return;
+      switch (event.key.toLowerCase()) {
+        case ' ':
+          if (event.repeat || (event.target instanceof HTMLElement && event.target.closest('button, summary, a'))) return;
+          playPause();
+          break;
+        case 'arrowleft':
+        case 'arrowright':
+          media.currentTime = Math.max(0, Math.min(duration, media.currentTime + (event.key === 'ArrowLeft' ? -5 : 5)));
+          break;
+        case 'arrowup':
+        case 'arrowdown':
+          setSpeed(value => speeds[Math.min(speeds.length - 1, Math.max(0,
+            speeds.indexOf(value) + (event.key === 'ArrowUp' ? 1 : -1)))]);
+          break;
+        case 'l':
+          if (!event.repeat && duration >= 0.2) setLoop(value => !value);
+          break;
+        case 'f':
+          if (!event.repeat) onFullscreen();
+          break;
+        default: return;
+      }
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [audio, duration, onExitFullscreen, onFullscreen, playPause]);
 
   return <section className="transport" aria-label="Reproducción">
     <audio
@@ -72,13 +115,13 @@ export function Transport({ job, audio, onError }: {
       <button className="play" aria-label={playing ? 'Pausar' : 'Reproducir'} onClick={playPause}>
         {playing ? <Pause weight="fill" /> : <Play weight="fill" />}
       </button>
-      <span className="time tabular">{timecode(time)} <small>/ {timecode(duration)}</small></span>
+      <span className="time tabular">{timecode(time)} <small>/ {timecode(Math.round(duration))}</small></span>
       <input className="scrubber" type="range" min="0" max={duration} step="0.01"
         aria-label="Posición de reproducción" value={Math.min(duration, time)}
         onChange={event => { if (audio.current) audio.current.currentTime = Number(event.target.value); }} />
       <label className="compact">Velocidad
         <select aria-label="Velocidad" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
-          {[0.25, 0.5, 0.75, 1, 1.25, 1.5].map(value => <option key={value} value={value}>{value}×</option>)}
+          {speeds.map(value => <option key={value} value={value}>{value}×</option>)}
         </select>
       </label>
       {job.has_isolated && <label className="compact">Audio

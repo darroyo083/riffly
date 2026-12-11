@@ -1,0 +1,76 @@
+# Practicar con la tablatura de Riffly
+
+Abre una canción del historial y selecciona **Práctica** para leer un ritmo simplificado o **Precisa** para ver los tiempos con la mayor resolución disponible. Pulsa sobre una nota o un compás para reproducir desde ahí. La barra permanece visible al desplazarte y **Seguir cursor** permite que la página acompañe la reproducción. El zoom, la pantalla completa y **Ocultar editor** liberan espacio para tocar.
+
+| Tecla | Acción |
+|---|---|
+| Espacio | Reproducir o pausar |
+| ← / → | Saltar cinco segundos |
+| ↑ / ↓ | Bajar o subir la velocidad |
+| L | Activar o desactivar el bucle |
+| F / Escape | Entrar o salir de pantalla completa |
+
+El historial muestra fecha, duración y los modelos registrados. Los trabajos anteriores sin datos de procedencia muestran «Transcriptor sin registrar».
+
+## Renacer
+
+La entrada completa de **6:20** pasó de **3.369 a 3.710 notas** en la revisión 1. Los dos borradores se exportaron y se reabrieron en formato Guitar Pro 7 para verificar sus recuentos. La nueva digitación reutiliza las **3.807 detecciones** almacenadas y conserva la altura y el ataque exactos de cada evento que coloca. Añadió 349 ataques antes omitidos y dejó fuera 8 previamente escritos por conflictos de la nueva digitación. Los 18 conflictos pendientes se mantienen fuera del arreglo para una sola guitarra.
+
+| Configuración evaluada sobre las mismas detecciones | Escritas | Fuera de registro | Conflictos |
+|---|---:|---:|---:|
+| Versión de partida, afinación estándar | 3.369 | 265 | 173 |
+| Motor actualizado, afinación estándar | 3.367 | 265 | 175 |
+| Motor actualizado, Drop D | 3.544 | 79 | 184 |
+| Motor actualizado, re estándar | 3.707 | 79 | 21 |
+| Motor actualizado, Drop Do♯ | 3.710 | 79 | 18 |
+| Motor actualizado, mi bemol estándar | 3.710 | 79 | 18 |
+
+**Afinación.** Las 265 detecciones fuera de la afinación estándar incluían 186 re♯2. En la pista aislada aparecen indicios de su fundamental y sus armónicos en varios pasajes. De los 186 eventos, 21 superaron un criterio espectral conservador que exigía una fundamental dominante sobre frecuencias vecinas y dos armónicos al menos 2 dB más fuertes que sus vecinos. Ninguna de las 79 detecciones más graves superó ese mismo criterio. Esto apoya usar **mi bemol estándar (Mi♭–La♭–Re♭–Sol♭–Si♭–Mi♭)** como ajuste de la tablatura. La mezcla no identifica de forma única las cuerdas al aire, un posible capo ni la afinación de cada guitarra. Sol♯ menor, el análisis armónico publicado para el vídeo, describe la tonalidad. Glorius · [Análisis de acordes del vídeo](https://chordify.net/chords/renacer-glorius-band-official-music-video-glorius-band)
+
+**Solapamientos.** En la versión anterior, 112 de las 173 notas dentro del registro encontraban ya ocupadas todas sus cuerdas posibles. En 74 casos había por lo menos una nota iniciada antes del grupo de ataques. El aislador devuelve una pista conjunta de guitarra, que puede contener doblajes, armónicos o fugas. Estos números no permiten atribuir individualmente los conflictos a otra guitarra. La digitación puede terminar hasta 60 ms antes una cola que ya haya sonado al menos la mitad de su duración, siempre que resulte necesario para una postura viable. Los ataques cercanos tratados como un acorde siguen sujetos al límite de una nota por cuerda y al alcance de la mano. En el arreglo guardado, el recorte máximo fue de 55,4 ms y la comprobación de posturas no encontró conflictos físicos según esos límites.
+
+**Tempo.** Ocho ventanas de 40 segundos de la mezcla devolvieron aproximadamente 152 BPM. Riffly conserva un tempo global para este arreglo. En grabaciones con cambios reales, el modo Práctica sigue usando ese tempo global y puede necesitar subdivisiones más finas.
+
+## Cuantización adaptativa
+
+La vista Práctica intenta la figura más sencilla que cabe cerca de cada ataque o final. Mantiene el orden, distingue los ataques rápidos y repetidos y conserva las voces que siguen sonando. Usa figuras con puntillo cuando simplifican la duración. El audio, el borrador editable y las exportaciones siguen usando la representación precisa.
+
+| Grabación completa | Ataques conservados | Semifusas o figuras más breves, Precisa → Práctica |
+|---|---:|---:|
+| Renacer, 6:20 | 3.710 | 5.987 → 221 |
+| Follow the Road, 5:31 | 2.828 | 4.822 → 408 |
+| Clear Air, 3:04 | 849 | 440 → 122 |
+
+En Renacer, el desplazamiento mediano de un ataque respecto del borrador fue de 3,03 ms en Precisa y 12,33 ms en Práctica. El máximo en Práctica fue de 34,99 ms. Las continuaciones escritas como ligaduras bajaron de 7.817 a 1.546. Ambos modos conservaron 241 compases.
+
+También se probó una rejilla fija de fusas con la misma salvaguarda para ataques rápidos. Conservó los 3.710 ataques, con 3.983 figuras totales y 231 semifusas o figuras más breves. La vista adaptativa usa 3.932 figuras totales y 221 de las más breves, a cambio de un desvío máximo de 35 ms frente a 25 ms con la rejilla fija.
+
+## Validación con referencias
+
+La evaluación usó 307 eventos anotados de seis fragmentos de 12 segundos de GuitarSet de los intérpretes 03, 04 y 05, con índices 201, 222, 266, 281, 307 y 323 en la versión de jhartquist. Se fijaron los clips sin consultar sus resultados y no se usaron para ajustar esta revisión. Se emparejó por altura y ataque dentro de 50 ms, una vez por evento. El F1 de tablatura exige además cuerda y traste correctos. Las notas no emparejadas son falsos positivos u omisiones respecto de la anotación. [GuitarSet](https://guitarset.weebly.com/) · [Distribución usada](https://huggingface.co/datasets/jhartquist/guitarset)
+
+| Configuración | F1 de notas | F1 de tablatura | Cuerda y traste entre notas emparejadas | Falsos positivos | Omisiones |
+|---|---:|---:|---:|---:|---:|
+| Dettato, detección | 85,4 % | — | — | 69 | 27 |
+| Riley GAPS, detección | 84,5 % | — | — | 40 | 53 |
+| Basic Pitch ONNX, detección | 75,9 % | — | — | 113 | 50 |
+| TabCNN GuitarProFX, detección directa | 62,4 % | 58,5 % | 93,7 % | 149 | 100 |
+| Digitación anterior y nueva con evidencia TabCNN | 84,9 % | 67,4 % | 79,3 % | 67 | 31 |
+| Dettato con ataques adicionales corroborados por Basic Pitch y TabCNN | 85,6 % | — | — | 74 | 22 |
+
+El híbrido recuperó cinco coincidencias adicionales en detección y produjo cinco falsos positivos adicionales frente a Dettato. La configuración de Riffly conserva Dettato como fuente de ataques y usa TabCNN como indicio de posición. En la tablatura final de GuitarSet, el error mediano fue de 7,9 ms en el ataque y 34,7 ms en el final. Coincidieron todas las alturas de 23 de 30 acordes anotados y todas las posiciones de 20. Se recuperaron 9 de 14 ataques escalonados con otra cuerda aún sonando y una de dos rearticulaciones rápidas. Son subconjuntos pequeños y las etiquetas temporales no identifican la técnica de la mano derecha. La digitación mediana por fragmento fue de 21 ms en CPU frente a 20 ms antes. Renacer tardó aproximadamente 1,3 s en regenerar la digitación desde los eventos guardados.
+
+Riley GAPS se ejecutó en la RTX 4060 con 15,85 s de carga y 0,66 s de inferencia mediana para un clip de 12 s. Dio menos falsas detecciones y finales más alejados de la referencia. Su F1 con final fue de 24,6 %, frente a 64,3 % de Dettato. Se mantuvo Dettato para las partes con notas sostenidas y acordes. La prueba cargó el checkpoint con el CRNN de notas y una lista explícita de tipos NumPy admitidos por PyTorch. [GAPS](https://arxiv.org/abs/2408.08653) · [Checkpoint](https://huggingface.co/xavriley/midi-transcription-models)
+
+## Técnicas y límites de los modelos
+
+- **Dettato** aporta alturas y tiempos. Las 3.807 detecciones de Renacer llegaron sin etiquetas de palm mute, slides, vibrato, hammer-ons, pull-offs ni bends. Riffly conserva los efectos si llegan etiquetados o se añaden en el editor. La prueba de exportación abre de nuevo un GP7 con los efectos y las cadenas de legato. [Dettato](https://github.com/kobimusic/dettato)
+- **TabCNN** funciona como indicio de posición cuando la cuerda y el traste predichos son coherentes con la afinación y la altura. La evidencia de un modelo entrenado con afinación estándar tiene cobertura limitada en otras afinaciones.
+- **Basic Pitch** obtuvo doce contornos de al menos un semitono en un fragmento etiquetado de bends de Guitar-TECHS, cero en uno con palm mute y uno en uno con vibrato. Son mediciones por fragmento. Los MIDI de esos tramos no incluían curvas de bend de referencia, de modo que no se calcula un F1 de técnica ni se convierten esos contornos en indicaciones de ejecución. [Basic Pitch](https://github.com/spotify/basic-pitch) · [Guitar-TECHS](https://guitar-techs.github.io/)
+- **TART** separa transcripción, clasificación de técnicas y asignación del mástil. Es una opción de investigación para técnicas y mezcla ruidosa. Para una segunda guitarra simultánea harían falta pistas independientes o evidencia suficiente de separación entre intérpretes. La altura sola tampoco distingue afinación, cejilla y posición. [TART](https://arxiv.org/abs/2609.11904)
+
+No hay una tablatura oficial alineada con la grabación de Renacer para calcular su precisión absoluta. La validación comprueba que las alturas de la versión guardada provienen de las detecciones, que el orden temporal se conserva y que ninguna posición incumple los límites del motor.
+
+## Comprobación local
+
+Desde `frontend`, ejecuta `npx playwright test notation.spec.ts practice.spec.ts`. Para probar la interfaz con una grabación real, configura `RIFFLY_TEST_URL=http://localhost:8087` y `RIFFLY_PRACTICE_TRACK` con un título del historial. La prueba comprueba zoom, clic para iniciar desde una nota, atajos, foco en formularios, pantalla completa, editor oculto y seguimiento. Guarda capturas a 1440 y 390 píxeles. El conjunto de Python se ejecuta con `python -m pytest -q backend/tests`.

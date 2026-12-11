@@ -1,32 +1,41 @@
-import { AlphaTabApi, PlayerMode, type model, type synth } from '@coderline/alphatab';
+import { AlphaTabApi, NotationElement, PlayerMode, ScrollMode, TabRhythmMode, type model, type synth } from '@coderline/alphatab';
 import { useEffect, useRef, type RefObject } from 'react';
 
 interface Props {
   score: model.Score;
   audio: RefObject<HTMLAudioElement | null>;
+  workspace: RefObject<HTMLElement | null>;
+  toolbar: RefObject<HTMLDivElement | null>;
+  zoom: number;
+  follow: boolean;
   onError: (message: string) => void;
 }
 
-export function ScoreView({ score, audio, onError }: Props) {
+export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onError }: Props) {
   const mount = useRef<HTMLDivElement>(null);
-  const viewport = useRef<HTMLDivElement>(null);
   const instance = useRef<AlphaTabApi | null>(null);
+  const following = useRef(follow);
+
+  useEffect(() => { following.current = follow; }, [follow]);
 
   useEffect(() => {
     const element = mount.current;
     const media = audio.current;
-    if (!element || !media || !viewport.current) return;
+    if (!element || !media) return;
     const api = new AlphaTabApi(element, {
       core: { fontDirectory: '/alphatab/font/', useWorkers: false },
       player: {
         playerMode: PlayerMode.EnabledExternalMedia,
         enableCursor: true,
-        enableUserInteraction: true,
-        scrollElement: viewport.current,
-        scrollOffsetY: 12,
+        enableSeekToClick: true,
+        enablePlaybackRangeSelection: false,
+        scrollMode: ScrollMode.Off,
       },
-      display: { scale: 0.9 },
+      notation: { rhythmMode: TabRhythmMode.ShowWithBars },
+      display: { systemPaddingTop: 22, systemPaddingBottom: 20, stretchForce: 1.16 },
     });
+    api.settings.notation.elements.set(NotationElement.ScoreTitle, false);
+    api.updateSettings();
     instance.current = api;
     const handler: synth.IExternalMediaHandler = {
       get backingTrackDuration() { return Number.isFinite(media.duration) ? media.duration * 1000 : 0; },
@@ -69,6 +78,22 @@ export function ScoreView({ score, audio, onError }: Props) {
     };
     api.playerReady.on(connect);
     api.renderFinished.on(connect);
+    api.beatMouseUp.on(beat => {
+      if (beat && media.paused) void media.play().catch(() => onError('No se pudo iniciar el audio.'));
+    });
+    api.playedBeatChanged.on(beat => {
+      if (!following.current || media.paused) return;
+      const bounds = api.boundsLookup?.findBeat(beat)?.barBounds.masterBarBounds.realBounds;
+      if (!bounds) return;
+      const area = workspace.current;
+      const scroll = area && (document.fullscreenElement === area || area.classList.contains('expanded')) ? area : null;
+      const visibleTop = (toolbar.current?.getBoundingClientRect().bottom ?? 0) + 10;
+      const visibleBottom = scroll?.getBoundingClientRect().bottom ?? window.innerHeight;
+      const top = element.getBoundingClientRect().top + bounds.y;
+      if (top < visibleTop || (top + bounds.h > visibleBottom && top > visibleTop + 1)) {
+        (scroll ?? window).scrollBy({ top: top - visibleTop });
+      }
+    });
     api.error.on(() => onError('No se pudo dibujar la tablatura.'));
     media.addEventListener('play', started);
     media.addEventListener('pause', stopped);
@@ -87,9 +112,17 @@ export function ScoreView({ score, audio, onError }: Props) {
       instance.current = null;
       api.destroy();
     };
-  }, [audio, onError]);
+  }, [audio, onError, toolbar, workspace]);
 
   useEffect(() => { instance.current?.renderScore(score); }, [score]);
 
-  return <div ref={viewport} className="score-scroll" aria-label="Tablatura de guitarra"><div ref={mount} /></div>;
+  useEffect(() => {
+    const api = instance.current;
+    if (!api || api.settings.display.scale === zoom) return;
+    api.settings.display.scale = zoom;
+    api.updateSettings();
+    api.render();
+  }, [zoom]);
+
+  return <div className="score-scroll" aria-label="Tablatura de guitarra"><div ref={mount} /></div>;
 }

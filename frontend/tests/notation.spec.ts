@@ -44,4 +44,30 @@ test('fast attacks and reattacks remain distinct while another string sustains',
   expect(beats.flatMap(beat => beat.notes.filter(n => !n.isTieDestination))).toHaveLength(4);
   expect(beats.some(beat => beat.notes.some(n => n.string === 6 && n.isTieDestination))).toBe(true);
   expect(toAlphaTex(draft, 'guitar', 1)).toMatch(/:(128|256)\b/);
+  const practice = parseScore(draft, 'guitar', 1, 'Arpegio', 'practice');
+  const attacks = practice.tracks[0].staves[0].bars.flatMap(bar =>
+    bar.voices[0].beats.flatMap(beat => beat.notes.filter(n => !n.isTieDestination)
+      .map(n => [beat.absolutePlaybackStart, n.string, n.fret])));
+  expect(attacks).toHaveLength(4);
+  expect(new Set(attacks.map(([tick]) => tick)).size).toBe(4);
+});
+
+test('practice notation simplifies delayed attacks and releases without losing a voice', () => {
+  const draft: Draft = { bpm: 120, notes: [
+    { ...note(0.022, 3, []), string: 6, end: 0.771 },
+    { ...note(0.259, 1, []), string: 2, end: 0.493 },
+    { ...note(0.513, 4, ['palm_mute']), string: 2, end: 0.771 },
+  ] };
+  const toBeats = (mode: 'precise' | 'practice') => parseScore(draft, 'guitar', 2, 'Ritmo', mode)
+    .tracks[0].staves[0].bars.flatMap(bar => bar.voices[0].beats);
+  const precise = toBeats('precise');
+  const practice = toBeats('practice');
+  expect(practice.length).toBeLessThan(precise.length);
+  const attacks = practice.flatMap(beat => beat.notes.filter(n => !n.isTieDestination)
+    .map(n => ({ pitch: [7 - n.string, n.fret], time: beat.absolutePlaybackStart / 1920 })));
+  expect(attacks.map(n => n.pitch)).toEqual([[6, 3], [2, 1], [2, 4]]);
+  for (const [index, attack] of attacks.entries()) {
+    expect(Math.abs(attack.time - draft.notes[index].start)).toBeLessThanOrEqual(0.035);
+  }
+  expect(practice.some(beat => beat.notes.some(n => n.isPalmMute))).toBe(true);
 });

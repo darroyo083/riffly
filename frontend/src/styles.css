@@ -40,6 +40,7 @@ main { padding-block: 48px 80px; min-height: calc(100dvh - 146px); }
 .button.primary { background: var(--accent); color: var(--ink); }
 .primary:not(:disabled):hover { background: var(--accent-hover); }
 .secondary, .toolbar-button { background: var(--white); border-color: var(--line); }
+.toolbar-button { color: var(--ink); }
 .secondary:not(:disabled):hover, .toolbar-button:hover, .toolbar-button[aria-pressed=true] { background: #eee8d4; }
 .new-button { background: transparent; color: var(--white); border-color: #726d53; }
 .new-button:hover { border-color: var(--accent); }
@@ -101,6 +102,8 @@ select, input[type=number], input[type=text], input[type=url] {
 .history li button:hover, .history li button[aria-current] { background: #eee8d4; }
 .history strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-stage, .history small { color: var(--muted); font-size: .8rem; }
+.history-details { display: grid; gap: 3px; min-width: 0; }
+.history-details small { overflow-wrap: anywhere; }
 .progress-view { max-width: 640px; }
 .progress-view h1, .workspace-heading h1 { margin-block: 10px; }
 .progress-status { margin-block: 20px; padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); }
@@ -111,7 +114,14 @@ progress { display: block; width: 100%; height: 12px; margin-top: 18px; accent-c
 
 .workspace-heading, .editor-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
 .export-actions, .editor-actions { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
-.transport { background: var(--dark); color: var(--white); border-radius: 10px 10px 0 0; margin-top: 25px; padding: 15px; }
+.score-page { width: min(1740px, calc(100% - 64px)); padding-top: 32px; }
+.practice-workspace { min-width: 0; }
+.practice-workspace:fullscreen, .practice-workspace.expanded {
+  background: var(--paper); color: var(--ink); overflow-y: auto; padding: 14px clamp(12px, 3vw, 46px);
+}
+.practice-workspace.expanded { position: fixed; inset: 0; z-index: 20; }
+.practice-toolbar { position: sticky; top: 0; z-index: 5; margin-top: 22px; background: var(--paper); }
+.transport { background: var(--dark); color: var(--white); border-radius: 9px 9px 0 0; padding: 11px 14px; }
 .transport-main { display: flex; align-items: center; gap: 13px; flex-wrap: wrap; }
 .play { display: grid; place-items: center; width: 42px; height: 42px; background: var(--accent); border: 0; border-radius: 7px; color: var(--ink); }
 .play:hover { background: var(--accent-hover); }
@@ -124,7 +134,26 @@ progress { display: block; width: 100%; height: 12px; margin-top: 18px; accent-c
 .compact input { width: 74px; }
 .loop-controls { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; padding-top: 13px; }
 .loop-controls label { width: 100px; }
-.score-scroll { border: 1px solid var(--line); background: var(--white); max-height: 64vh; min-height: 180px; overflow: auto; padding: 8px 6px 0; border-radius: 0 0 10px 10px; }
+.score-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  padding: 7px 12px; background: var(--white); border: 1px solid var(--line); border-top: 0;
+}
+.score-tools select, .score-tools .toolbar-button { min-height: 34px; }
+.score-tools .toolbar-button { padding: 5px 8px; }
+.view-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-left: auto; }
+.shortcut-help { position: relative; font-size: .84rem; }
+.shortcut-help summary { cursor: pointer; padding: 7px; }
+.shortcut-help dl {
+  position: absolute; z-index: 6; right: 0; width: max-content; max-width: 85vw; margin: 4px 0 0;
+  padding: 10px 12px; background: var(--white); border: 1px solid var(--line); border-radius: 7px;
+}
+.shortcut-help dl div { display: grid; grid-template-columns: 90px 1fr; gap: 7px; padding: 4px 0; }
+.shortcut-help dd { margin: 0; }
+kbd { border: 1px solid var(--line); padding: 1px 3px; border-radius: 3px; }
+.score-scroll {
+  border: 1px solid var(--line); background: var(--white); min-height: 180px;
+  padding: 22px clamp(8px, 2vw, 28px) 20px; border-radius: 0 0 9px 9px;
+}
 .at-cursor-bar { background: #ecd76844; }
 .at-cursor-beat { background: #8a6518; width: 3px; }
 .at-highlight * { fill: #805a14; stroke: #805a14; }
@@ -149,7 +178,7 @@ footer a, .provider-help a { color: inherit; }
   .intro h1 { font-size: 2.8rem; }
 }
 @media (max-width: 690px) {
-  main, .header-inner, footer { width: calc(100% - 28px); }
+  main, .score-page, .header-inner, footer { width: calc(100% - 28px); }
   .header-inner { flex-wrap: wrap; padding-block: 8px; gap: 8px; }
   main { padding-block: 24px 54px; }
   .upload-page { grid-template-columns: 1fr; padding: 18px; gap: 23px; }
@@ -159,6 +188,11 @@ footer a, .provider-help a { color: inherit; }
   .workspace-heading, .editor-heading { flex-direction: column; align-items: flex-start; }
   .scrubber { flex-basis: calc(100% - 160px); }
   .transport { padding: 10px; }
+  .transport-main { column-gap: 9px; row-gap: 6px; }
+  .transport-main .compact select { min-height: 34px; }
+  .score-tools { gap: 6px 10px; }
+  .view-actions { margin-left: 0; }
+  .shortcut-help dl { right: auto; }
   .history-stage { display: none; }
   .history-entry { grid-template-columns: auto minmax(0, 1fr) auto; }
 }

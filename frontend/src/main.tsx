@@ -202,7 +202,11 @@ function App() {
     setError('');
     try {
       const selected = await request<Job>(`/jobs/${job.id}`);
-      if (token === navigation.current) receive(selected);
+      if (token === navigation.current) {
+        setIsolating(false);
+        receive(selected);
+        window.scrollTo(0, 0);
+      }
     } catch (reason) {
       if (token === navigation.current) setError((reason as Error).message);
     } finally { if (token === navigation.current) setLoading(false); }
@@ -246,7 +250,7 @@ function App() {
       </button>}
       <button className="button new-button" onClick={reset}><Plus size={19} /> Nueva transcripción</button>
     </div></header>
-    <main>
+    <main className={current?.status === 'ready' && current.score ? 'score-page' : undefined}>
       {error && <p className="notice error" role="alert">{error}</p>}
       {isolating ? <IsolationPanel models={isolationModels} source={current?.status === 'ready' ? current : null}
         onTranscription={job => { setIsolating(false); receive(job); }} />
@@ -284,7 +288,18 @@ function App() {
         <ul>{jobs.map(job => <li key={job.id}><button className="history-entry" onClick={() => void open(job)}
           aria-current={job.id === id ? 'true' : undefined}>
           <FileAudio size={22} />
-          <span><strong>{titleFor(job.name)}</strong><small>{trackNames[job.track]}</small></span>
+          <span className="history-details"><strong>{titleFor(job.name)}</strong>
+            <small>
+              <time dateTime={new Date(job.created * 1000).toISOString()}>
+                {new Date(job.created * 1000).toLocaleDateString('es-ES', { dateStyle: 'medium' })}
+              </time>
+              {job.duration !== null && <> · {timecode(Math.round(job.duration))}</>}
+              {' · '}{trackNames[job.track]}
+            </small>
+            {job.status === 'ready' && <small>
+              {job.isolated_by ?? 'Sin aislamiento'} · {job.transcribed_by ?? 'Transcriptor sin registrar'}
+            </small>}
+          </span>
           <span className="history-stage">{stageNames[job.status]}</span><ArrowUpRight size={18} />
         </button>{(job.status === 'failed' || job.status === 'ready') && <button className="history-delete"
           type="button" aria-label={`Eliminar ${titleFor(job.name)}`} onClick={() => void remove(job)} disabled={changing !== null}>
