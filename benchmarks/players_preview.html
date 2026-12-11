@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Riffly · Escucha multipista</title>
+<style>
+body{background:#12171c;color:#ecf0ef;font:16px system-ui;margin:4vw auto;max-width:1100px;padding:0 16px}
+h1{font-size:1.55rem}p{color:#b4c3ce}button,a,select{font:inherit;background:#25343e;color:white;border:1px solid #536470;border-radius:7px;padding:8px;cursor:pointer}
+a{text-decoration:none}button[aria-pressed=true],#play{background:#94eacf;color:#132a25}
+header,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:15px 0}
+input{accent-color:#94eacf;vertical-align:middle}#seek{width:100%}#view{overflow:auto}
+.tab{position:relative;background:#1a222b;border-radius:8px;margin-bottom:14px}
+canvas:not([hidden]){display:block}#cursor{z-index:1;position:absolute;background:#fdc66b;width:2px;inset:0 auto 0 0;pointer-events:none}
+</style>
+<h1>Riffly · Escucha multipista</h1>
+<p>Mezclas controladas de 10 segundos con panoramas fijos. Cada pista corresponde a una posición estéreo estimada. La digitación es orientativa.</p>
+<header><select aria-label="Ejemplo" id="example"></select><button id="play">Reproducir</button><select id="focusTrack" aria-label="Tablatura"></select><a id="download">Guitar Pro</a></header>
+<input type="range" min="0" max="10" value="0" step=".01" id="seek" aria-label="Posición">
+<div id="mixer"></div><div id="view"><div id="tabs" style="position:relative;width:max-content"></div></div>
+<script>
+const data=/*DATA*/;
+const labels={electric:'Dos eléctricas',mixed:'Acústica y eléctrica',drive:'Con distorsión',parallel4:'Terceras',parallel7:'Quintas',parallel12:'Octavas'};
+const el=id=>document.getElementById(id);
+const ctx=new AudioContext();
+let tracks=[],playing=false,origin=0,version=0;
+for(const key of Object.keys(data)) el('example').add(new Option(labels[key],key));
+function mix(){
+  const solo=tracks.some(t=>t.solo);
+  for(const t of tracks)t.gain.gain.value=(t.mute || (solo && !t.solo))?0:t.volume;
+}
+function stop(){
+  playing=false;
+  for(const t of tracks)t.source?.stop();
+  el('play').textContent='Reproducir';
+}
+function start(){
+  if(+el('seek').value>=10)el('seek').value=0;
+  const when=ctx.currentTime+.04;
+  origin=when-Number(el('seek').value);
+  for(const t of tracks){
+    t.source=ctx.createBufferSource();
+    t.source.buffer=t.buffer;
+    t.source.connect(t.gain);
+    t.source.start(when,Number(el('seek').value));
+  }
+  playing=true;
+  el('play').textContent='Pausa';
+}
+function frame(){
+  if(playing){
+    const time=ctx.currentTime-origin;
+    el('seek').value=Math.max(0,time);
+    if(time>=10)stop();
+  }
+  const left=34+Number(el('seek').value)*250;
+  el('cursor').style.left=left+'px';
+  if(playing)el('view').scrollLeft=left-el('view').clientWidth*.35;
+  requestAnimationFrame(frame);
+}
+function display(){
+  tracks.forEach((t,i)=>t.tab.hidden=el('focusTrack').value!=='all' && +el('focusTrack').value!==i);
+}
+function draw(track,name){
+  const tab=document.createElement('canvas');
+  tab.className='tab';tab.width=2580;tab.height=188;
+  const c=tab.getContext('2d');
+  c.font='bold 14px system-ui';c.fillStyle='#94eacf';c.fillText(name,12,20);
+  for(let i=0;i<6;i++){
+    c.fillStyle='#64757e';c.fillRect(30,40+i*25,2520,1);
+    c.fillStyle='#fff';c.fillText('EBGDAE'[i],8,45+i*25);
+  }
+  for(const n of track.notes){
+    const x=34+n.start*250,y=40+(n.string-1)*25;
+    c.fillStyle='#1a222b';c.fillRect(x-2,y-9,19,18);
+    c.fillStyle='#fff';c.fillText(n.fret,x,y+5);
+  }
+  return tab;
+}
+async function load(){
+  const token=++version;
+  stop();
+  for(const t of tracks)t.gain.disconnect();
+  tracks=[];el('seek').value=0;el('play').disabled=true;
+  const key=el('example').value, item=data[key];
+  el('download').href='data:application/octet-stream;base64,'+item.gp;
+  el('download').download=key+'.gp';
+  el('mixer').replaceChildren();el('tabs').innerHTML='<div id="cursor"></div>';
+  el('focusTrack').replaceChildren(new Option('Todas las tablaturas','all'));
+  const buffers=await Promise.all(item.tracks.map(t=>ctx.decodeAudioData(Uint8Array.from(atob(t.audio),c=>c.charCodeAt(0)).buffer)));
+  if(version!==token)return;
+  item.tracks.forEach((track,i)=>{
+    const name='Guitarra '+(i+1), tab=draw(track,name);
+    const t={gain:ctx.createGain(),buffer:buffers[i],volume:.45,solo:false,mute:false,tab};
+    t.gain.connect(ctx.destination);tracks.push(t);el('tabs').append(tab);
+    el('focusTrack').add(new Option(name,i));
+    const row=document.createElement('section');
+    row.textContent=name;
+    for(const [prop,label] of [['mute','Silencio'],['solo','Solo']]){
+      const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed','false');
+      b.onclick=()=>{t[prop]=!t[prop];b.setAttribute('aria-pressed',String(t[prop]));mix()};
+      row.append(b);
+    }
+    const slider=document.createElement('input');slider.type='range';slider.value=45;slider.setAttribute('aria-label','Volumen '+name);
+    slider.oninput=()=>{t.volume=slider.value/100;mix()};row.append(slider);el('mixer').append(row);
+  });
+  mix();el('play').disabled=false;
+}
+el('play').onclick=async()=>{await ctx.resume();playing?stop():start()};
+el('seek').oninput=()=>{if(playing){stop();start()}};
+el('focusTrack').onchange=display;el('example').onchange=load;
+load();frame();
+</script></html>

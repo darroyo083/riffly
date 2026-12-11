@@ -89,3 +89,5 @@ python -m benchmarks.music_precision <mezclas> --isolation
 La captura de YourMT3+ usó el repositorio `mt3-infer` en la revisión `2ea7d3ebbce9ea7bb65110a779e59ac357f2d7e4` con Transformers 4.43.4. Las pruebas usaron el contenedor PyTorch/CUDA existente, con los modelos ejecutados de uno en uno. El F1 es de eventos y no corresponde al F1 por fotogramas que publican algunos modelos de tablatura.
 
 En las 12 grabaciones de confirmación, la mediana de captura fue de 6,05 s con Dettato y TabCNN GuitarProFX y de 3,48 s con YourMT3+. Los picos de memoria asignada por PyTorch fueron 1.734 y 1.633 MiB, respectivamente. Son cifras por detector, con el modelo cargado y sin el aislamiento previo. El selector requiere ambas capturas.
+
+[Separación y transcripción de guitarras simultáneas](guitarras-simultaneas.md)
