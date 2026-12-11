@@ -105,3 +105,48 @@ test('real score supports practice controls, note seeking and a single scroll su
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.screenshot({ path: info.outputPath('practica-320-zoom.png') });
 });
+
+for (const [width, zoom] of [[1440, '1.05'], [390, '1.05'], [320, '1.65']] as const) {
+  test(`all fret numbers fit inside their system at ${width}px`, async ({ page }) => {
+    test.skip(!name, 'Requires a real transcription already present in the local history.');
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 960 });
+    await page.goto('/');
+    const loaded = page.waitForResponse(response => /\/api\/jobs\/[0-9a-f-]{36}$/.test(response.url()));
+    await page.getByRole('region', { name: 'Historial' }).getByRole('button', { name: new RegExp(name!, 'i') }).first().click();
+    const job = await (await loaded).json();
+    await page.getByRole('combobox', { name: 'Zoom' }).selectOption(zoom);
+    const score = page.locator('.at-surface');
+    await expect(score).toBeVisible();
+    const checked = await score.evaluate(async surface => {
+      let rendered = 0;
+      let fretNumbers = 0;
+      let clipped = 0;
+      for (const block of [...surface.children]) {
+        if (!block.querySelector('svg')) {
+          window.scrollBy(0, block.getBoundingClientRect().top - 380);
+          for (let frame = 0; frame < 20 && !block.querySelector('svg'); frame++) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+          }
+        }
+        if (!block.querySelector('svg')) continue;
+        rendered++;
+        const numbers = block.querySelectorAll('svg text[style*="dominant-baseline: middle"]');
+        for (const number of numbers) {
+          if (!/^[0-9]{1,2}$/.test(number.textContent ?? '')) continue;
+          fretNumbers++;
+          const digit = number.getBoundingClientRect();
+          const system = number.closest('svg')!.getBoundingClientRect();
+          if (digit.top < system.top - 1 || digit.bottom > system.bottom + 1 ||
+              digit.left < system.left - 1 || digit.right > system.right + 1) clipped++;
+        }
+      }
+      return { total: surface.children.length, rendered, fretNumbers, clipped,
+        overflow: document.documentElement.scrollWidth - innerWidth };
+    });
+    expect(checked.rendered).toBe(checked.total);
+    expect(checked.fretNumbers).toBe(job.score.notes.length);
+    expect(checked.clipped).toBe(0);
+    expect(checked.overflow).toBe(0);
+  });
+}

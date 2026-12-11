@@ -15,6 +15,7 @@ export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onEr
   const mount = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const instance = useRef<AlphaTabApi | null>(null);
+  const initialZoom = useRef(zoom);
   const following = useRef(follow);
 
   useEffect(() => { following.current = follow; }, [follow]);
@@ -33,7 +34,7 @@ export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onEr
         scrollMode: ScrollMode.Off,
       },
       notation: { rhythmMode: TabRhythmMode.ShowWithBars },
-      display: { systemPaddingTop: 22, systemPaddingBottom: 20, stretchForce: 1.16 },
+      display: { scale: initialZoom.current, systemPaddingTop: 22, systemPaddingBottom: 20, stretchForce: 1.16 },
     });
     api.settings.notation.elements.set(NotationElement.ScoreTitle, false);
     api.updateSettings();
