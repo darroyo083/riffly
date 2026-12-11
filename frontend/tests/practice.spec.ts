@@ -83,4 +83,25 @@ test('real score supports practice controls, note seeking and a single scroll su
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await expect(tabNumbers.first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('practica-390.png') });
+
+  await page.setViewportSize({ width: 320, height: 900 });
+  await workspace.getByRole('combobox', { name: 'Zoom' }).selectOption('1.65');
+  await sheet.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top + 420));
+  await expect.poll(fontSize).toBeGreaterThan(initialFont);
+  const toolbar = workspace.locator('.practice-toolbar');
+  await expect.poll(() => toolbar.evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(315);
+  await expect.poll(() => sheet.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(300);
+  await tabNumbers.first().evaluate(el => {
+    const toolbarBottom = document.querySelector('.practice-toolbar')!.getBoundingClientRect().bottom;
+    window.scrollBy(0, el.getBoundingClientRect().top - toolbarBottom - 25);
+  });
+  const numberIsVisible = await tabNumbers.first().evaluate(el => {
+    const digit = el.getBoundingClientRect();
+    const svg = el.closest('svg')!.getBoundingClientRect();
+    const toolbar = document.querySelector('.practice-toolbar')!.getBoundingClientRect();
+    return digit.top >= Math.max(svg.top, toolbar.bottom) && digit.bottom <= Math.min(svg.bottom, innerHeight);
+  });
+  expect(numberIsVisible).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.screenshot({ path: info.outputPath('practica-320-zoom.png') });
 });

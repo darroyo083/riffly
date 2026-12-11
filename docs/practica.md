@@ -2,6 +2,8 @@
 
 Abre una canción del historial y selecciona **Práctica** para leer un ritmo simplificado o **Precisa** para ver los tiempos con la mayor resolución disponible. Pulsa sobre una nota o un compás para reproducir desde ahí. La barra permanece visible al desplazarte y **Seguir cursor** permite que la página acompañe la reproducción. El zoom, la pantalla completa y **Ocultar editor** liberan espacio para tocar.
 
+En pantallas estrechas, los niveles de zoom del 140 % y el 165 % permiten desplazar la partitura horizontalmente para mantener separados los números de un compás denso. El desplazamiento vertical sigue siendo el de la página.
+
 | Tecla | Acción |
 |---|---|
 | Espacio | Reproducir o pausar |
@@ -30,6 +32,8 @@ La entrada completa de **6:20** pasó de **3.369 a 3.710 notas** en la revisión
 **Solapamientos.** En la versión anterior, 112 de las 173 notas dentro del registro encontraban ya ocupadas todas sus cuerdas posibles. En 74 casos había por lo menos una nota iniciada antes del grupo de ataques. El aislador devuelve una pista conjunta de guitarra, que puede contener doblajes, armónicos o fugas. Estos números no permiten atribuir individualmente los conflictos a otra guitarra. La digitación puede terminar hasta 60 ms antes una cola que ya haya sonado al menos la mitad de su duración, siempre que resulte necesario para una postura viable. Los ataques cercanos tratados como un acorde siguen sujetos al límite de una nota por cuerda y al alcance de la mano. En el arreglo guardado, el recorte máximo fue de 55,4 ms y la comprobación de posturas no encontró conflictos físicos según esos límites.
 
 **Tempo.** Ocho ventanas de 40 segundos de la mezcla devolvieron aproximadamente 152 BPM. Riffly conserva un tempo global para este arreglo. En grabaciones con cambios reales, el modo Práctica sigue usando ese tempo global y puede necesitar subdivisiones más finas.
+
+**Comodidad.** Usando la mediana de los trastes pisados en cada grupo de ataques como aproximación de la posición de la mano, los saltos de más de tres trastes bajaron de 55 en la versión anterior a 40 en la guardada. Los ataques con una extensión longitudinal de al menos 10 cm bajaron de 30 a 20. Con la misma afinación y las mismas 3.710 notas, Beginner dio 60 saltos y 22 extensiones, Rhythm 55 y 21, Solo 55 y 21, y Authentic 39 y 19. Auto dio el menor recorrido acumulado en trastes de los cinco modos, con 1.742 frente a 1.801 en Authentic. Estas medidas describen el arreglo y aproximan la dificultad de tocarlo.
 
 ## Cuantización adaptativa
 
@@ -73,4 +77,4 @@ No hay una tablatura oficial alineada con la grabación de Renacer para calcular
 
 ## Comprobación local
 
-Desde `frontend`, ejecuta `npx playwright test notation.spec.ts practice.spec.ts`. Para probar la interfaz con una grabación real, configura `RIFFLY_TEST_URL=http://localhost:8087` y `RIFFLY_PRACTICE_TRACK` con un título del historial. La prueba comprueba zoom, clic para iniciar desde una nota, atajos, foco en formularios, pantalla completa, editor oculto y seguimiento. Guarda capturas a 1440 y 390 píxeles. El conjunto de Python se ejecuta con `python -m pytest -q backend/tests`.
+Desde `frontend`, ejecuta `npx playwright test notation.spec.ts practice.spec.ts`. Para probar la interfaz con una grabación real, configura `RIFFLY_TEST_URL=http://localhost:8087` y `RIFFLY_PRACTICE_TRACK` con un título del historial. La prueba comprueba zoom, clic para iniciar desde una nota, atajos, foco en formularios, pantalla completa, editor oculto y seguimiento. Guarda capturas a 1440 y 390 píxeles, y a 320 píxeles con zoom al 165 %. El conjunto de Python se ejecuta con `python -m pytest -q backend/tests`.

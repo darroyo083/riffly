@@ -154,6 +154,10 @@ kbd { border: 1px solid var(--line); padding: 1px 3px; border-radius: 3px; }
   border: 1px solid var(--line); background: var(--white); min-height: 180px;
   padding: 22px clamp(8px, 2vw, 28px) 20px; border-radius: 0 0 9px 9px;
 }
+@media (max-width: 860px) {
+  .score-scroll.wide-zoom { overflow-x: auto; overflow-y: hidden; }
+  .score-scroll.wide-zoom > div { min-width: var(--zoomed-score-width); }
+}
 .at-cursor-bar { background: #ecd76844; }
 .at-cursor-beat { background: #8a6518; width: 3px; }
 .at-highlight * { fill: #805a14; stroke: #805a14; }
@@ -195,4 +199,12 @@ footer a, .provider-help a { color: inherit; }
   .shortcut-help dl { right: auto; }
   .history-stage { display: none; }
   .history-entry { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+
+@media (max-width: 420px) {
+  .transport-main .compact { font-size: 0; gap: 0; }
+  .transport-main .compact select { font-size: .82rem; padding-inline: 5px; max-width: 126px; }
+  .transport-main .toolbar-button { min-height: 34px; padding: 5px 7px; }
+  .score-tools .compact { gap: 4px; }
+  .score-tools .compact select { padding-inline: 5px; }
 }

@@ -1,5 +1,5 @@
 import { AlphaTabApi, NotationElement, PlayerMode, ScrollMode, TabRhythmMode, type model, type synth } from '@coderline/alphatab';
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, type CSSProperties, type RefObject } from 'react';
 
 interface Props {
   score: model.Score;
@@ -13,6 +13,7 @@ interface Props {
 
 export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onError }: Props) {
   const mount = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
   const instance = useRef<AlphaTabApi | null>(null);
   const following = useRef(follow);
 
@@ -83,8 +84,15 @@ export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onEr
     });
     api.playedBeatChanged.on(beat => {
       if (!following.current || media.paused) return;
-      const bounds = api.boundsLookup?.findBeat(beat)?.barBounds.masterBarBounds.realBounds;
-      if (!bounds) return;
+      const currentBeat = api.boundsLookup?.findBeat(beat);
+      if (!currentBeat) return;
+      const bounds = currentBeat.barBounds.masterBarBounds.realBounds;
+      const viewport = sheet.current;
+      if (viewport && viewport.scrollWidth > viewport.clientWidth) {
+        const view = viewport.getBoundingClientRect();
+        const x = element.getBoundingClientRect().left + currentBeat.realBounds.x;
+        if (x < view.left + 12 || x > view.right - 28) viewport.scrollBy({ left: x - view.left - 20 });
+      }
       const area = workspace.current;
       const scroll = area && (document.fullscreenElement === area || area.classList.contains('expanded')) ? area : null;
       const visibleTop = (toolbar.current?.getBoundingClientRect().bottom ?? 0) + 10;
@@ -124,5 +132,8 @@ export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onEr
     api.render();
   }, [zoom]);
 
-  return <div className="score-scroll" aria-label="Tablatura de guitarra"><div ref={mount} /></div>;
+  const wide = zoom >= 1.4;
+  const width = { '--zoomed-score-width': zoom >= 1.6 ? '50rem' : '40rem' } as CSSProperties;
+  return <div ref={sheet} className={wide ? 'score-scroll wide-zoom' : 'score-scroll'} style={wide ? width : undefined}
+    aria-label="Tablatura de guitarra"><div ref={mount} /></div>;
 }
