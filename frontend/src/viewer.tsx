@@ -6,6 +6,8 @@ import { type Draft, type Track, timecode } from './model';
 import { parseParts, parseScore } from './notation';
 import './styles.css';
 import './viewer.css';
+import { Reading } from './Reading';
+import { useReaderPlayer } from './ReaderPlayer';
 
 interface Song {
   title: string;
@@ -16,11 +18,44 @@ interface Song {
 }
 
 function Sheet({ song }: { song: Song }) {
-  const box = useRef<HTMLDivElement>(null);
+  const [detail, setDetail] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [part, setPart] = useState('mix');
-  const [error, setError] = useState(false);
+
   const draft = song.parts[Number(part)] ?? song.score;
+  return <>
+    <div className="reader-tools">
+      <strong>{draft.bpm} BPM · {timecode(Math.round(song.duration))}</strong>
+      {song.parts.length > 0 && <select aria-label="Pista" value={part} onChange={e => setPart(e.target.value)}>
+        <option value="mix">Mezcla</option><option value="all">Todas las guitarras</option>
+        {song.parts.map((_, i) => <option key={i} value={i}>Guitarra {i+1}</option>)}
+      </select>}
+      {part !== 'all' && <select aria-label="Vista" value={detail ? 'detail' : 'read'}
+        onChange={e => setDetail(e.target.value === 'detail')}>
+        <option value="read">Lectura</option><option value="detail">Partitura</option>
+      </select>}
+      <select aria-label="Zoom" value={zoom} onChange={e => setZoom(Number(e.target.value))}>
+        {[0.75, 1, 1.25, 1.5].map(z => <option key={z} value={z}>{z*100} %</option>)}
+      </select>
+    </div>
+    <Practice key={part} song={song} draft={draft} part={part} zoom={zoom} detail={detail || part === 'all'} />
+  </>;
+}
+
+type Selection = { song: Song; draft: Draft; part: string; zoom: number };
+
+function Practice({ song, draft, part, zoom, detail }: Selection & { detail: boolean }) {
+  const { controls, ...player } = useReaderPlayer(part === 'all' ? song.parts : [draft], song.track, song.duration);
+  return <>
+    {controls}
+    {detail ? <Detail song={song} draft={draft} part={part} zoom={zoom} /> :
+      <Reading draft={draft} track={song.track} duration={song.duration} zoom={zoom} {...player} />}
+  </>;
+}
+
+function Detail({ song, draft, part, zoom }: Selection) {
+  const box = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState(false);
   useEffect(() => {
     const api = new AlphaTabApi(box.current!, {
       core: { fontDirectory: '/alphatab/font/', useWorkers: false },
@@ -39,18 +74,8 @@ function Sheet({ song }: { song: Song }) {
     return () => api.destroy();
   }, [song, draft, part, zoom]);
   return <>
-    <div className="reader-tools">
-      <strong>{draft.bpm} BPM · {timecode(Math.round(song.duration))}</strong>
-      {song.parts.length > 0 && <select aria-label="Pista" value={part} onChange={e => setPart(e.target.value)}>
-        <option value="mix">Mezcla</option><option value="all">Todas las guitarras</option>
-        {song.parts.map((_, i) => <option key={i} value={i}>Guitarra {i+1}</option>)}
-      </select>}
-      <select aria-label="Zoom" value={zoom} onChange={e => setZoom(Number(e.target.value))}>
-        {[0.75, 1, 1.25, 1.5].map(z => <option key={z} value={z}>{z*100} %</option>)}
-      </select>
-    </div>
     {error && <p role="alert">No se pudo mostrar esta tablatura.</p>}
-    <div className="score-scroll" aria-label="Tablatura"><div ref={box} style={{ minWidth: 310 * zoom }} /></div>
+    <div className="score-scroll" aria-label="Tablatura"><div ref={box} style={{ minWidth: 860 * zoom }} /></div>
   </>;
 }
 

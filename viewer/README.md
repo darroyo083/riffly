@@ -25,3 +25,11 @@ scp .lab/viewer/dist/index.html viewer-server:/srv/viewer/site/index.html
 ~~~
 
 La instalación usa compose.yaml y nginx.conf de este directorio en /srv/viewer del VPS, con directorio padre de modo 700. El archivo account contiene una única línea en formato htpasswd con bcrypt. Nunca guardes la contraseña ni el archivo de autenticación en Git. La red Docker externa nginx-proxy y su servicio de certificados deben existir. El proxy envía el nombre de host y la cabecera X-Forwarded-Proto. El contenedor no publica puertos en el host.
+
+## Lectura y reproducción
+
+La vista Lectura reparte cada compás en las líneas necesarias para mantener separados los trastes. El número de compás se repite al continuar en otra línea. Los números superiores indican pulsos. Los ataques de cuerdas distintas en un intervalo de hasta 20 ms se agrupan visualmente. Para consultar figuras rítmicas y técnicas usa Partitura, que permite desplazamiento horizontal.
+
+Toca una columna para situarte en ella. Reproducir comienza poco antes de la primera nota si el cursor está al inicio. El navegador sintetiza los eventos con la afinación y los tiempos guardados. Es una guía de práctica que aproxima el timbre, las duraciones y los bends. No reproduce la grabación original ni modela todos los efectos. El seguimiento del cursor está disponible en Lectura. Al ocultar la página se pausa el sonido.
+
+Con Playwright instalado, ejecuta `node viewer/mobile-test.cjs` después de construir el visor y generar scores.json para comprobar las copias locales. La variante `--live` verifica el dominio mediante la clave privada local de esta instalación. El WebKit de Windows permite comprobar la lectura y los gestos. Las pruebas de sonido requieren un navegador con Web Audio.
