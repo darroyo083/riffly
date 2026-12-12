@@ -5,6 +5,7 @@ import { FingeringPanel } from './FingeringPanel';
 import { exportScore, parseParts, parseScore, type NotationMode } from './notation';
 import { ScoreView } from './ScoreView';
 import { Transport } from './Transport';
+import { Cover, describe } from './Library';
 import { soloPass } from './soloPass';
 
 const pageSize = 25;
@@ -156,10 +157,10 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   return <section ref={workspace} className={expanded ? 'practice-workspace expanded' : 'practice-workspace'}
     aria-label="Estudio de tablatura">
     <header className="workspace-heading">
-      <div><p className="eyebrow">{trackNames[job.track]}</p><h1>{title}</h1>
+      <Cover name={title}/><div><p className="eyebrow">{describe(title).artist || trackNames[job.track]}</p><h1>{describe(title).title}</h1>
         <p className="workspace-meta">{all ? all.reduce((n, part) => n + part.notes.length, 0) : draft.notes.length} notas · {timecode(Math.round(duration))} · {draft.bpm} BPM
           {job.elapsed !== null && <> · Procesada en {timecode(job.elapsed)}</>}</p>
-        {(job.isolated_by || job.transcribed_by) && <p className="workspace-meta">
+        {(job.isolated_by || job.transcribed_by) && <p className="workspace-meta engine-meta">
           {[job.isolated_by, job.transcribed_by].filter(Boolean).join(' · ')}
         </p>}</div>
       <div className="export-actions">

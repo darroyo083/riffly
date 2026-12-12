@@ -1,10 +1,11 @@
-import { ArrowDownRight, ArrowUpRight, FileAudio, Guitar, Plus, Trash, UploadSimple, Waveform } from '@phosphor-icons/react';
+import { ArrowUpRight, FileAudio, UploadSimple, YoutubeLogo } from '@phosphor-icons/react';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { request, stageNames, timecode, titleFor, trackNames, type Job, type Track } from './model';
 import { YouTubeInput, type Segment } from './YouTubeInput';
 import { IsolationPanel, type IsolationModel } from './IsolationPanel';
 import './styles.css';
+import { Header, Library } from './Library';
 
 const Editor = lazy(() => import('./Editor').then(module => ({ default: module.Editor })));
 
@@ -93,19 +94,13 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   };
 
   return <section className="upload-page">
-    <div className="intro">
-      <p className="eyebrow"><Waveform size={19} /> Estudio de transcripción</p>
-      <h1>Del audio a la<br className="intro-break" /> tablatura.</h1>
-      <p>Extrae la guitarra o el bajo de una grabación. Corrige el borrador y practícalo mientras escuchas el audio original.</p>
-      <div className="intro-graphic" aria-hidden="true"><i /><i /><i /><i /><i /><i /></div>
-    </div>
+    <h1>Nueva transcripción</h1>
     <form className="setup" onSubmit={send} aria-label="Nueva transcripción">
-      <div className="setup-header"><h2>Nueva transcripción</h2><ArrowDownRight size={20} /></div>
       <div className="source-options" aria-label="Origen del audio">
         <button className="toolbar-button" type="button" aria-pressed={source === 'file'}
-          onClick={() => { setSource('file'); setPickedModel(null); setError(''); }}>Archivo de audio</button>
+          onClick={() => { setSource('file'); setPickedModel(null); setError(''); }}><FileAudio/>Archivo de audio</button>
         <button className="toolbar-button" type="button" aria-pressed={source === 'youtube'}
-          onClick={() => { if (source !== 'youtube') { setVideo(null); setPickedModel(null); } setSource('youtube'); setError(''); }}>YouTube</button>
+          onClick={() => { if (source !== 'youtube') { setVideo(null); setPickedModel(null); } setSource('youtube'); setError(''); }}><YoutubeLogo/>YouTube</button>
       </div>
       {source === 'file' ? <>
       <input ref={input} type="file" id="audio-upload" className="visually-hidden" tabIndex={-1}
@@ -176,6 +171,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
 
 function App() {
   const [isolationModels, setIsolationModels] = useState<IsolationModel[]>([]);
+  const [page, setPage] = useState<'library'|'favorites'|'new'>(location.hash==='#new'?'new':'library');
+  const [listing, setListing] = useState(true);
   const [isolating, setIsolating] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [current, setCurrent] = useState<Job | null>(null);
@@ -186,7 +183,8 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    request<Job[]>('/jobs', { signal: controller.signal }).then(setJobs).catch(reason => {
+    request<Job[]>('/jobs', { signal: controller.signal }).then(items => {setJobs(items); setListing(false);}).catch(reason => {
+      setListing(false);
       if (!controller.signal.aborted) setError(reason.message);
     });
     return () => controller.abort();
@@ -199,6 +197,8 @@ function App() {
   }, []);
 
   const receive = (job: Job) => {
+    if (location.hash === '#new') history.replaceState(null, '', location.pathname + location.search);
+    setPage('library');
     setCurrent(job);
     setJobs(previous => [job, ...previous.filter(item => item.id !== job.id)].sort((a, b) => b.created - a.created));
   };
@@ -240,7 +240,10 @@ function App() {
       if (token === navigation.current) setError((reason as Error).message);
     } finally { if (token === navigation.current) setLoading(false); }
   };
-  const reset = () => {
+  const reset = (destination: 'library'|'favorites'|'new'='library') => {
+    history.replaceState(null, '', location.pathname + location.search + (destination === 'new' ? '#new' : ''));
+    setPage(destination);
+    window.scrollTo(0,0);
     navigation.current += 1;
     setIsolating(false);
     setLoading(false);
@@ -272,19 +275,21 @@ function App() {
   };
 
   return <>
-    <header className="site-header"><div className="header-inner">
-      <button className="brand" onClick={reset} aria-label="Riffly, inicio"><Guitar size={25} weight="fill" /> Riffly<span>.</span></button>
-      {isolationModels.length > 0 && <button className="button new-button" onClick={() => setIsolating(value => !value)}>
-        {isolating ? 'Volver al estudio' : 'Aislamiento local'}
-      </button>}
-      <button className="button new-button" onClick={reset}><Plus size={19} /> Nueva transcripción</button>
-    </div></header>
+    <Header active={isolating?'isolate':current?'song':page} home={()=>reset()} favorites={()=>reset('favorites')}
+      isolate={isolationModels.length ? ()=>{ setIsolating(value=>!value); window.scrollTo(0,0); } : undefined}
+      create={()=>reset('new')} />
     <main className={current?.status === 'ready' && current.score ? 'score-page' : undefined}>
       {error && <p className="notice error" role="alert">{error}</p>}
       {isolating ? <IsolationPanel models={isolationModels} source={current?.status === 'ready' ? current : null}
         onTranscription={job => { setIsolating(false); receive(job); }} />
         : loading ? <p role="status" className="notice">Abriendo la transcripción…</p>
-        : !current ? <Upload onJob={receive} />
+        : !current && (page==='new' || (!listing && jobs.length===0 && page==='library')) ? <Upload onJob={receive} />
+        : !current && listing ? <p role="status">Abriendo la biblioteca…</p>
+        : !current ? <Library key={page} favorites={page==='favorites'} create={()=>reset('new')} items={jobs.map(job=>({
+            key:job.id, title:titleFor(job.name), track:job.track, duration:job.duration, bpm:job.bpm,
+            status:job.status, open:()=>void open(job), disabled:changing!==null,
+            remove:job.status==='failed'||job.status==='ready'?()=>void remove(job):undefined,
+          }))}/>
         : current.status === 'ready' && current.score ? <Suspense fallback={<p role="status" className="notice">Cargando la tablatura…</p>}>
           <Editor key={current.id} job={{ ...current, score: current.score }} onSave={receive} />
         </Suspense>
@@ -307,36 +312,15 @@ function App() {
               onClick={() => void retry(current)} disabled={changing !== null}>
               {changing === current.id ? 'Reintentando…' : 'Reintentar transcripción'}
             </button>}
-            <button className="button secondary" onClick={reset}>
+            {current.status==='failed' && <button className="button secondary" aria-label={'Eliminar '+titleFor(current.name)}
+              disabled={changing!==null} onClick={()=>void remove(current)}>Eliminar</button>}
+            <button className="button secondary" onClick={()=>reset(current.origin && current.status==='failed'?'new':'library')}>
               {current.origin && current.status === 'failed' ? 'Subir audio manualmente' : 'Volver al estudio'}
             </button>
           </div>
         </section>}
-      {jobs.length > 0 && <section className="history" aria-label="Historial">
-        <h2>Historial de transcripciones</h2>
-        <ul>{jobs.map(job => <li key={job.id}><button className="history-entry" onClick={() => void open(job)}
-          aria-current={job.id === id ? 'true' : undefined}>
-          <FileAudio size={22} />
-          <span className="history-details"><strong>{titleFor(job.name)}</strong>
-            <small>
-              <time dateTime={new Date(job.created * 1000).toISOString()}>
-                {new Date(job.created * 1000).toLocaleDateString('es-ES', { dateStyle: 'medium' })}
-              </time>
-              {job.duration !== null && <> · {timecode(Math.round(job.duration))}</>}
-              {' · '}{trackNames[job.track]}
-            </small>
-            {job.status === 'ready' && <small>
-              {job.isolated_by ?? 'Sin aislamiento'} · {job.transcribed_by ?? 'Transcriptor sin registrar'}
-            </small>}
-          </span>
-          <span className="history-stage">{stageNames[job.status]}</span><ArrowUpRight size={18} />
-        </button>{(job.status === 'failed' || job.status === 'ready') && <button className="history-delete"
-          type="button" aria-label={`Eliminar ${titleFor(job.name)}`} onClick={() => void remove(job)} disabled={changing !== null}>
-          <Trash size={20} />
-        </button>}</li>)}</ul>
-      </section>}
     </main>
-    <footer><span>Riffly</span><a href="/privacidad.html">Privacidad y condiciones</a></footer>
+    <footer><span>Riffly · Estudio local</span><a href="/privacidad.html">Privacidad y condiciones</a></footer>
   </>;
 }
 

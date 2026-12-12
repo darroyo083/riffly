@@ -1,5 +1,5 @@
 import { build } from 'vite';
-import { rename } from 'node:fs/promises';
+import { copyFile, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const outDir = '../.lab/viewer/dist';
@@ -8,3 +8,6 @@ await build({
   build: { outDir, emptyOutDir: true, rollupOptions: { input: 'viewer.html' } },
 });
 await rename(outDir + '/viewer.html', outDir + '/index.html');
+for (const name of ['barlow-license.txt', 'dm-license.txt']) {
+  await copyFile('public/' + name, outDir + '/' + name);
+}

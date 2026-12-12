@@ -1,5 +1,3 @@
-.library { display: grid; gap: 8px; font-size: .95rem; font-weight: 650; color: var(--muted); }
-.library select { width: 100%; min-width: 0; font-size: clamp(1rem, 2.4vw, 1.45rem); font-weight: 650; padding: 12px; }
 .reader-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 20px; padding: 10px 14px; background: var(--white); border: 1px solid var(--line); border-bottom: 0; border-radius: 9px 9px 0 0; }
 .reader-tools strong { margin-right: auto; font-size: .9rem; }
 .score-scroll { overflow-x: auto; }
@@ -8,7 +6,7 @@
 .reader-player .button { min-width: 128px; }
 .reader-player .button, .reader-player select, .reader-player .icon-button { min-height: 42px; }
 .reader-player .icon-button { color: var(--white); min-width: 42px; }
-.reader-player .icon-button:hover { background: #454435; }
+.reader-player .icon-button:hover { background: #44454a; }
 .reader-player small { margin-left: auto; font-size: .79rem; }
 .reader-player > div { display: flex; flex: 1 1 100%; gap: 9px; align-items: center; font-size: .82rem; font-variant-numeric: tabular-nums; }
 .reader-player input { flex: 1; min-width: 0; height: 24px; accent-color: var(--accent); margin: 0; }
@@ -19,13 +17,13 @@
 .tuning span { font-size: .73em; }
 .tuning b { font-size: .78em; color: #825709; }
 .attack { position: relative; flex: 1 1 0; border: 0; padding: 0; background: transparent; font-variant-numeric: tabular-nums; }
-.attack::before { content: ''; pointer-events: none; position: absolute; inset: 2.14em 0 .63em; background: repeating-linear-gradient(to bottom, #918e7f 0 1px, transparent 1px 1.38em); }
-.attack.pulse::before { border-left: 1px solid #d6d1bc; }
-.attack:nth-child(2)::before { border-left: 2px solid #605e50; }
-.attack:last-child::before { border-right: 2px solid #605e50; }
+.attack::before { content: ''; pointer-events: none; position: absolute; inset: 2.14em 0 .63em; background: repeating-linear-gradient(to bottom, #909199 0 1px, transparent 1px 1.38em); }
+.attack.pulse::before { border-left: 1px solid #dddde1; }
+.attack:nth-child(2)::before { border-left: 2px solid #44454a; }
+.attack:last-child::before { border-right: 2px solid #44454a; }
 .attack small { font-size: .69em; color: var(--muted); }
-.attack span { position: relative; background: var(--white); color: #17160e; font-weight: 700; line-height: 1.18; padding: 0 .09em; }
-.attack.current, .attack.current span { background: #ffe78a; }
+.attack span { position: relative; background: var(--white); color: #15161a; font-weight: 700; line-height: 1.18; padding: 0 .09em; }
+.attack.current, .attack.current span { background: #ff998b; }
 .attack.current { border-radius: 5px; }
 @media (max-width: 650px) {
   .reader-tools { padding: 6px; gap: 6px; margin-top: 10px; }
@@ -41,5 +39,5 @@
 .reader-player .solo-tools { border-top: 1px solid #625e51; padding-top: 5px; gap: 4px; }
 .solo-tools select { width: auto; min-height: 36px; font-size: 16px; padding: 3px 6px; }
 .solo-tools button { border: 0; color: var(--accent); background: transparent; padding: 4px; font-weight: 650; margin-left: auto; min-height: 36px; }
-.solo-tools span { color: #ffe78a; margin-left: 4px; }
+.solo-tools span { color: #ff998b; margin-left: 4px; }
 .solo-help { padding: 9px 12px; font-size: .86rem; background: #fff3c2; }

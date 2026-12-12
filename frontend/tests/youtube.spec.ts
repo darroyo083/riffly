@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 const official = 'https://youtu.be/TestVideo01';
 
 test('pasting a real YouTube link imports an excerpt with playback and cached reuse', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#new');
   await page.getByRole('button', { name: 'YouTube', exact: true }).click();
   await page.getByRole('textbox', { name: 'URL de YouTube' }).evaluate((input, url) => {
     const clipboardData = new DataTransfer();
@@ -37,7 +37,7 @@ test('pasting a real YouTube link imports an excerpt with playback and cached re
 });
 
 test('invalid YouTube URL leaves a manual upload route', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#new');
   await page.getByRole('button', { name: 'YouTube', exact: true }).click();
   const policyLink = page.getByRole('link', { name: 'Privacidad y condiciones', exact: true });
   await expect(policyLink).toHaveAttribute('href', '/privacidad.html');

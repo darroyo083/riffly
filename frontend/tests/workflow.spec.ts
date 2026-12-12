@@ -15,7 +15,7 @@ async function useRemoteTranscription(page: import('@playwright/test').Page) {
 test('real WAV → remote transcription → synced playback → persistent edit → GP7 and MIDI', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/');
+  await page.goto('/#new');
   await useRemoteTranscription(page);
   await expect(page.getByText('El audio se enviará a', { exact: false })).toBeVisible();
   await page.getByLabel('Archivo de audio').setInputFiles(resolve(fixtures, 'riff.wav'));
@@ -70,7 +70,7 @@ test('real WAV → remote transcription → synced playback → persistent edit 
 
 test('real MP3 mix → external guitar isolation → switch to isolated audio on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/#new');
   await useRemoteTranscription(page);
   await expect(page.getByLabel('Aislar el instrumento de la mezcla')).toBeVisible();
   await page.getByLabel('Archivo de audio').setInputFiles(resolve(fixtures, 'mix.mp3'));

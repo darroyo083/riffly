@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlphaTabApi, NotationElement, TabRhythmMode } from '@coderline/alphatab';
-import { Guitar } from '@phosphor-icons/react';
+
 import { type Draft, type Track, timecode, tuningPresets } from './model';
 import { parseParts, parseScore } from './notation';
 import './styles.css';
 import './viewer.css';
+import { Header, Library as Catalog, Cover, describe } from './Library';
 import { Reading } from './Reading';
 import { useReaderPlayer } from './ReaderPlayer';
 import { soloPass } from './soloPass';
@@ -135,23 +136,23 @@ function Detail({ song, draft, part, zoom }: Selection) {
 }
 
 function Library({ songs }: { songs: Song[] }) {
-  const [index, setIndex] = useState(() => {
-    const key = new URLSearchParams(location.hash.slice(1)).get('tab');
-    return Math.max(0, songs.findIndex(song => songKey(song) === key));
-  });
+  const params = new URLSearchParams(location.hash.slice(1));
+  const song = songs.find(s=>songKey(s)===params.get('tab'));
+  const favorites = params.has('favorites');
+  const home = () => { location.hash=''; window.scrollTo(0,0); };
   return <>
-    <header className="site-header"><div className="header-inner">
-      <div className="brand"><Guitar size={25} weight="fill" />Riffly<span>.</span></div>
-      <small>Solo lectura</small>
-    </div></header>
-    <main className="score-page">
-      <label className="library">Mis tablaturas
-        <select value={index} onChange={e => setIndex(Number(e.target.value))}>
-          {songs.map((s, i) => <option key={i} value={i}>{s.title} · {tuningName(s.score)} · {s.score.notes.length} notas</option>)}
-        </select>
-      </label>
-      <Sheet key={index} song={songs[index]} />
-    </main>
+    <Header active={song?'song':favorites?'favorites':'library'} home={home}
+      favorites={()=>{ location.hash='favorites'; window.scrollTo(0,0); }}/>
+    {song ? <main className="score-page">
+      <div className="viewer-track"><Cover name={song.title}/><div>
+        <h1>{describe(song.title).title}</h1>
+        <p>{[describe(song.title).artist,tuningName(song.score),song.score.notes.length+' notas'].filter(Boolean).join(' · ')}</p>
+      </div></div>
+      <Sheet song={song}/>
+    </main> : <main><Catalog favorites={favorites} items={songs.map(s=>({
+      key:songKey(s),title:s.title,track:s.track,duration:s.duration,bpm:s.score.bpm,status:'ready',
+      open:()=>{location.hash='tab='+songKey(s); window.scrollTo(0,0);}
+    }))}/></main>}
   </>;
 }
 

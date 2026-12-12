@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 test('a failed transcription can be retried and deleted from history', async ({ page }) => {
   const title = `reintento-prueba-${randomUUID()}`;
   const filename = `${title}.wav`;
-  await page.goto('/');
+  await page.goto('/#new');
   await page.getByLabel('Archivo de audio').setInputFiles({
     name: filename, mimeType: 'audio/wav', buffer: Buffer.from('archivo de prueba inválido'),
   });

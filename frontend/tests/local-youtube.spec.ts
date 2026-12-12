@@ -5,7 +5,7 @@ test('one YouTube submission isolates locally and exposes both synchronized audi
   test.skip(!url, 'Requires a reachable real recording and the local CUDA profile.');
   test.setTimeout(420_000);
 
-  await page.goto('/');
+  await page.goto('/#new');
   await expect(page.getByRole('button', { name: 'Archivo de audio', exact: true, pressed: true })).toBeVisible();
   await expect(page.getByLabel('Aislamiento de instrumentos')).toHaveValue('bs-roformer-6s');
   await expect(page.locator('.provider-help')).toContainText('Dettato + TabCNN · local');
