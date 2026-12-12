@@ -71,7 +71,9 @@ export function Reading({ draft, track, duration, zoom, time, playing, seek }: {
   }
   const active = Math.max(0, left - 1);
   const previous = useRef(time);
-  const jumped = Math.abs(previous.current - time) > .3;
+  const previousLayout = useRef<typeof lines | null>(null);
+  const jumped = Math.abs(previous.current - time) > .3 || (time > 0 && previousLayout.current !== lines);
+  useEffect(() => { previousLayout.current = lines; }, [lines]);
   useEffect(() => { previous.current = time; }, [time]);
   useEffect(() => {
     const button = nodes.current[active];

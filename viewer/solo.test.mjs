@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { soloPass } from '../frontend/src/soloPass.ts';
+
+const tuning = [63,58,54,49,44,39];
+const pitch = n => tuning[n.string-1]+n.fret;
+const draft = notes => ({ notes, bpm: 132, fingering: {mode:'auto', instrument:'electric', tuning} });
+const line = [5,7,9,7,5,8,7,5].map((fret,i) => ({
+  start:i*.1,end:i*.1+.085,fret,string:3,bend:0,techniques:[],
+}));
+function pair(interval) {
+  return line.flatMap(n=>[n,{...n,start:n.start+.01,end:n.end+.01,string:2,fret:n.fret+interval-4}]);
+}
+
+test('voicings keep exact source pitches and times, even under alternate tuning',()=>{
+  for(const delta of [3,4,7,12]) {
+    const score=draft(pair(delta));
+    const before=structuredClone(score);
+    for(const [voice,offset] of [['lower',0],['upper',delta]]) {
+      const result=soloPass(score,voice);
+      assert(result.parallel);
+      assert.deepEqual(result.draft.notes.map(pitch),line.map(n=>pitch(n)+offset));
+      for(const n of result.draft.notes) {
+        assert(n.fret>=0 && n.fret<=24);
+        assert(score.notes.some(o=>o.start===n.start && pitch(o)===pitch(n)));
+      }
+    }
+    assert.deepEqual(score,before);
+  }
+});
+test('preserves isolated octaves, repeating grips, slow harmonies, bass and rhythm mode',()=>{
+  const octave=pair(12);
+  for(const notes of [octave.slice(0,2),octave.map(n=>({...n,fret:5})),
+      octave.map(n=>({...n,start:n.start*3,end:n.end*3})),line]) {
+    const original=draft(notes);
+    assert.deepEqual(soloPass(original).draft,original);
+  }
+  for(const settings of [{mode:'rhythm'},{instrument:'bass'}]) {
+    const original=draft(octave);
+    Object.assign(original.fingering,settings);
+    assert.equal(soloPass(original).draft,original);
+  }
+});
+test('protected techniques and overlapping arpeggios survive',()=>{
+  const marked=pair(3).map(n=>({...n,techniques:['vibrato']}));
+  const arpeggio=line.map((n,i)=>({...n,string:1+i%4,end:n.start+.32}));
+  for(const notes of [marked,arpeggio]) assert.deepEqual(soloPass(draft(notes)).draft.notes,notes);
+});
+test('does not turn a single rapid repeated pitch into a chord',()=>{
+  const repeats=line.map((n,i)=>({...n,start:i*.03,end:i*.03+.029,fret:9}));
+  assert.deepEqual(soloPass(draft(repeats)).draft.notes,repeats);
+});

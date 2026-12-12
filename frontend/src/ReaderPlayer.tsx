@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pause, Play, SkipBack } from '@phosphor-icons/react';
 import { defaultFingering, timecode, type Draft, type Track } from './model';
 
@@ -67,16 +67,26 @@ class Synth {
   }
 }
 
-export function useReaderPlayer(drafts: Draft[], track: Track, duration: number) {
+export function useReaderPlayer(drafts: Draft[], track: Track, duration: number,
+                                initialTime = 0, initialSpeed = 1) {
   const synth = useRef<Synth | null>(null);
-  const position = useRef(0);
-  const [time, setTime] = useState(0);
-  const [speed, setSpeed] = useState(1);
+  const position = useRef(initialTime);
+  const [time, setTime] = useState(initialTime);
+  const [speed, setSpeed] = useState(initialSpeed);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState(false);
   const update = (value: number) => { position.current = value; setTime(value); };
 
   useEffect(() => () => { void synth.current?.ctx.close(); }, []);
+  const previous = useRef(drafts);
+  useEffect(() => {
+    if (previous.current === drafts) return;
+    previous.current = drafts;
+    const audio = synth.current;
+    if (!audio) return;
+    audio.notes = events(drafts, track);
+    if (playing) audio.reset(position.current, speed);
+  }, [drafts, track, playing, speed]);
   useEffect(() => {
     if (!playing) return;
     const audio = synth.current!;
@@ -120,7 +130,7 @@ export function useReaderPlayer(drafts: Draft[], track: Track, duration: number)
     update(value);
     if (playing) synth.current!.reset(value, speed);
   };
-  const controls = <div className="reader-player">
+  const controls = (extra: ReactNode) => <div className="reader-player">
     <button className="button primary" onClick={toggle} aria-label={playing ? 'Pausar' : 'Reproducir'}>
       {playing ? <Pause weight="fill" /> : <Play weight="fill" />}{playing ? 'Pausa' : 'Reproducir'}
     </button>
@@ -133,6 +143,7 @@ export function useReaderPlayer(drafts: Draft[], track: Track, duration: number)
     <small>Sonido sintetizado</small>
     <div><span>{timecode(time)}</span><input aria-label="Posición" type="range" min="0" max={duration} step=".01"
       value={time} onChange={e => seek(Number(e.target.value))} /><span>{timecode(Math.round(duration))}</span></div>
+    {extra}
     {error && <p role="alert">No se pudo iniciar el sonido. Comprueba el volumen o prueba otro navegador.</p>}
   </div>;
   return { time, playing, seek, controls };

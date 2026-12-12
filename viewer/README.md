@@ -33,3 +33,17 @@ La vista Lectura reparte cada compás en las líneas necesarias para mantener se
 Toca una columna para situarte en ella. Reproducir comienza poco antes de la primera nota si el cursor está al inicio. El navegador sintetiza los eventos con la afinación y los tiempos guardados. Es una guía de práctica que aproxima el timbre, las duraciones y los bends. No reproduce la grabación original ni modela todos los efectos. El seguimiento del cursor está disponible en Lectura. Al ocultar la página se pausa el sonido.
 
 Con Playwright instalado, ejecuta `node viewer/mobile-test.cjs` después de construir el visor y generar scores.json para comprobar las copias locales. La variante `--live` verifica el dominio mediante la clave privada local de esta instalación. El WebKit de Windows permite comprobar la lectura y los gestos. Las pruebas de sonido requieren un navegador con Web Audio.
+
+## Practicar una voz en frases rápidas
+
+**Tab completa** conserva la interpretación publicada. En canciones con pasajes candidatos puedes seleccionar **Línea grave** o **Línea aguda** en el reproductor. El botón Frase salta al siguiente pasaje. El contador indica cuántas notas se omiten en la frase actual. Para pasajes sin armonías paralelas el visor puede ofrecer solo **Una línea**. Se mantiene la posición al alternar y se vuelve a programar la síntesis. Los cambios se calculan en el navegador y no se guardan en la canción.
+
+Se buscan secuencias rápidas de al menos cuatro pares en movimiento con intervalos próximos, ataques cercanos y duraciones compatibles. El registro grave o agudo se elige por altura, independientemente de la cuerda. Un segundo paso de programación dinámica compara posiciones en carreras de al menos seis ataques. Considera el movimiento de la mano, los saltos de cuerda, el contorno melódico y la continuidad de las voces. En carreras mixtas sin paralelismo suficiente elige la trayectoria más cómoda en ambos modos. Se conservan altura e inicio de cada nota elegida. Las colas que se solapan ligeramente pueden acortarse. El sistema excluye el modo rítmico y el bajo. No identifica intérpretes ni puede distinguir de forma concluyente un armonizador de una segunda guitarra o una doble cuerda real.
+
+Los enlaces de práctica usan un fragmento con tab, bar (primer compás = 1), voice (lower o upper) y speed. El identificador se calcula a partir del título y el número de notas. Si cambia uno de ellos, el enlace puede dejar de identificar la toma. El enlace no inicia la reproducción automáticamente.
+
+### Comprobaciones
+
+Con Node 24, ejecuta `node --test viewer/solo.test.mjs` para los casos de regresión y `node benchmarks/solo_pass.mjs` si dispones de las capturas locales. En 47 anotaciones de control de GuitarSet y Guitar-TECHS, la práctica de la línea grave dejó intactas 46, pero omitió cuatro notas legítimas de P3 06. Se conserva la versión completa por defecto.
+
+En tres mezclas controladas de la misma frase doblada a 4, 7 y 12 semitonos, se reprodujeron a doble tempo los eventos previamente detectados para probar el posprocesado. Se comparó cada línea con las 19 notas de su referencia por altura e inicio. El F1 frente a una sola voz pasó de 60,71–64,29 % a 85–90 %. Es un ensayo de selección de voz con marcas de tiempo aceleradas, sin nueva inferencia sobre el audio. No mide la precisión global ni prueba quién tocó las notas de las canciones reales.

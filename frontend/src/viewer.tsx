@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlphaTabApi, NotationElement, TabRhythmMode } from '@coderline/alphatab';
 import { Guitar } from '@phosphor-icons/react';
@@ -8,6 +8,7 @@ import './styles.css';
 import './viewer.css';
 import { Reading } from './Reading';
 import { useReaderPlayer } from './ReaderPlayer';
+import { soloPass } from './soloPass';
 
 interface Song {
   title: string;
@@ -15,6 +16,26 @@ interface Song {
   duration: number;
   score: Draft;
   parts: Draft[];
+}
+
+// Keep practice links stable when the private library is reordered.
+function songKey(song: Song) {
+  let hash = 0;
+  for (const c of song.title + '|' + song.score.notes.length)
+    hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;
+  return hash.toString(36);
+}
+
+function practiceLink(song: Song) {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (songKey(song) !== params.get('tab')) return { time: 0, speed: 1, voice: 'full' };
+  const start = (Number(params.get('bar')) - 1) * 240 / song.score.bpm;
+  const speed = Number(params.get('speed'));
+  return {
+    time: start > 0 && start < song.duration ? start : 0,
+    speed: [.5, .75, 1, 1.25, 1.5].includes(speed) ? speed : 1,
+    voice: params.get('voice') ?? 'full',
+  };
 }
 
 function Sheet({ song }: { song: Song }) {
@@ -44,10 +65,37 @@ function Sheet({ song }: { song: Song }) {
 
 type Selection = { song: Song; draft: Draft; part: string; zoom: number };
 
-function Practice({ song, draft, part, zoom, detail }: Selection & { detail: boolean }) {
-  const { controls, ...player } = useReaderPlayer(part === 'all' ? song.parts : [draft], song.track, song.duration);
+function Practice({ song, draft: original, part, zoom, detail }: Selection & { detail: boolean }) {
+  const link = useMemo(() => practiceLink(song), [song]);
+  const lower = useMemo(() => soloPass(original), [original]);
+  const upper = useMemo(() => lower.parallel ? soloPass(original, 'upper') : lower, [original, lower]);
+  const [voice, setVoice] = useState(() => part === 'mix' && lower.phrases.length &&
+    (link.voice === 'lower' || (lower.parallel && link.voice === 'upper')) ? link.voice : 'full');
+  const pass = voice === 'upper' ? upper : lower;
+  const draft = voice === 'full' ? original : pass.draft;
+  const tracks = useMemo(() => part === 'all' ? song.parts! : [draft], [song, part, draft]);
+  const firstAttack = useMemo(() => {
+    if (!link.time) return 0;
+    const first = draft.notes.find(n => n.start >= link.time);
+    return first && first.start - link.time < 12 / draft.bpm ? first.start : link.time;
+  }, [link.time, draft]);
+  const { controls, ...player } = useReaderPlayer(tracks, song.track, song.duration, firstAttack, link.speed);
+  const next = pass.phrases.find(p => p.start > player.time + .05) ?? pass.phrases[0];
+  const current = pass.phrases.find(p => p.start <= player.time && player.time < p.end);
   return <>
-    {controls}
+    {controls(part !== 'all' && next && <div className="solo-tools">
+      <select aria-label="Frases rápidas" value={voice} onChange={e => setVoice(e.target.value)}>
+        <option value="full">Tab completa</option>
+        <option value="lower">{lower.parallel ? 'Línea grave' : 'Una línea'}</option>
+        {lower.parallel && <option value="upper">Línea aguda</option>}
+      </select>
+      {current && voice !== 'full' && current.omitted > 0 && <span>{current.omitted} omit.</span>}
+      <button onClick={() => player.seek(next.start)} aria-label="Ir a la siguiente frase rápida">
+        Frase {timecode(next.start)} ›
+      </button>
+    </div>)}
+    {voice !== 'full' && <p className="solo-help">Versión de práctica · {original.notes.length - draft.notes.length} notas
+      omitidas en pasajes rápidos. La selección de melodía es aproximada.</p>}
     {detail ? <Detail song={song} draft={draft} part={part} zoom={zoom} /> :
       <Reading draft={draft} track={song.track} duration={song.duration} zoom={zoom} {...player} />}
   </>;
@@ -80,7 +128,10 @@ function Detail({ song, draft, part, zoom }: Selection) {
 }
 
 function Library({ songs }: { songs: Song[] }) {
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => {
+    const key = new URLSearchParams(location.hash.slice(1)).get('tab');
+    return Math.max(0, songs.findIndex(song => songKey(song) === key));
+  });
   return <>
     <header className="site-header"><div className="header-inner">
       <div className="brand"><Guitar size={25} weight="fill" />Riffly<span>.</span></div>
@@ -101,5 +152,7 @@ const root = createRoot(document.getElementById('root')!);
 root.render(<main>Abriendo tablaturas…</main>);
 fetch('/scores.json').then(r => r.json()).then((songs: Song[]) => {
   if (!songs.length) throw Error();
-  root.render(<Library songs={songs} />);
+  const render = () => root.render(<Library key={location.hash} songs={songs} />);
+  window.addEventListener('hashchange', render);
+  render();
 }).catch(() => root.render(<main role="alert">No se pudo abrir la biblioteca. Recarga la página.</main>));

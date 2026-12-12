@@ -38,3 +38,8 @@
   .reading { padding-inline: .2em; }
 }
 @media print { .reader-player { display: none; } }
+.reader-player .solo-tools { border-top: 1px solid #625e51; padding-top: 5px; gap: 4px; }
+.solo-tools select { width: auto; min-height: 36px; font-size: 16px; padding: 3px 6px; }
+.solo-tools button { border: 0; color: var(--accent); background: transparent; padding: 4px; font-weight: 650; margin-left: auto; min-height: 36px; }
+.solo-tools span { color: #ffe78a; margin-left: 4px; }
+.solo-help { padding: 9px 12px; font-size: .86rem; background: #fff3c2; }
