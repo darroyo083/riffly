@@ -89,6 +89,8 @@ class LocalDettato:
                         if run_worker(command, status_path, update, errors, 3600, env):
                             raise ProviderError("Falló la verificación local de MuScriptor. Comprueba los pesos y CUDA.")
             data = json.loads(result_path.read_text(encoding="utf-8"))
+            from .tabcnn import attach_grids
+            attach_grids(data)
             original = [Detection.model_validate(row) for row in data.get("original_notes", [])]
             return Transcription([Detection.model_validate(row) for row in data["notes"]], data["bpm"], original or None)
         except subprocess.TimeoutExpired as error:
@@ -101,6 +103,8 @@ class LocalDettato:
 
 
 DETTATO_STAGES = {"loading": (0.02, "Cargando Dettato"), "detecting": (0.10, "Dettato · detectando notas"),
+                   "eb_hint": (0.81, "TabCNN · contrastando Mi bemol"),
+                   "d_hint": (0.85, "TabCNN · contrastando Re estándar"),
                    "tabcnn": (0.77, "TabCNN · comprobando cuerdas y trastes"),
                    "tempo": (0.88, "Estimando el tempo")}
 
@@ -126,17 +130,22 @@ def main(audio, original, output, track, duration, tabcnn):
     if len(notes) > 18000:
         raise ValueError("Too many notes")
     tab = []
+    grids = {}
     if tabcnn and track != "bass":
         from .tabcnn import add_position_evidence, tabcnn_notes
 
         status.write_text("tabcnn", encoding="utf-8")
         tab = tabcnn_notes(audio, tabcnn)
         add_position_evidence(notes, tab)
+        for down, field in enumerate(("eb_hint", "d_hint"), 1):
+            status.write_text(field, encoding="utf-8")
+            grids[field] = tabcnn_notes(audio, tabcnn, down=down)
     status.write_text("tempo", encoding="utf-8")
     mix, rate = librosa.load(original, sr=22050, mono=True)
     bpm, _ = librosa.beat.beat_track(y=mix, sr=rate, trim=False)
     tempo = float(np.ravel(bpm)[0])
-    Path(output).write_text(json.dumps({"notes": notes, "tab": tab, "bpm": round(tempo) if 40 <= tempo <= 240 else None}),
+    Path(output).write_text(json.dumps({"notes": notes, "tab": tab, "grids": grids,
+                                        "bpm": round(tempo) if 40 <= tempo <= 240 else None}),
                             encoding="utf-8")
 
 

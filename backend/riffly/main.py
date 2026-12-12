@@ -290,7 +290,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         if model:
             identity.append(model)
             if local_transcriber and track != "bass":
-                identity.append("pedal-tuning-v2")
+                identity.append("tabcnn-grid-v1")
         if profile != "stable":
             identity.append(profile)
         return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
@@ -457,6 +457,14 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                           techniques=note.techniques, pitch=previous.tuning[note.string - 1] + note.fret)
                 for note in draft.notes
             ]
+            if change.settings.tuning != previous.tuning and (raw := jobs.detections(str(job_id))):
+                by_attack = {(n.start, n.pitch): n for n in DETECTIONS.validate_json(raw)}
+                for event in events:
+                    prior = by_attack.get((event.start, event.pitch))
+                    if prior:
+                        event.position_hint = prior.position_hint
+                        event.eb_hint = prior.eb_hint
+                        event.d_hint = prior.d_hint
         return arrange_score(events, draft.bpm, change.settings)
 
     @app.get("/api/jobs/{job_id}/audio/{source}")

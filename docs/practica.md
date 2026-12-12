@@ -123,3 +123,42 @@ Para reproducir la comparación final, ejecuta `python -m benchmarks.repeated_po
 | F1 de notas | 80,78 % | 80,73 % |
 
 Seis tomas ganaron posiciones correctas, una perdió cuatro y diez empataron. La búsqueda puede cambiar qué notas se quedan sin posición. El detector de alturas sigue siendo el mismo. Al repetir la digitación sobre las detecciones completas de Fuerza Oculta y Renacer en Mi bemol no cambiaron las posiciones. Las pistas de posición en estándar que no producen la altura correcta con la afinación estimada se descartan.
+
+## TabCNN con afinación adaptada
+
+En transcripciones locales nuevas de guitarra con TabCNN se calculan tres representaciones de frecuencia del mismo audio. En Mi bemol y Re estándar el límite inferior de la transformada de Q constante se multiplica por 2 elevado a −1/12 o −2/12, respectivamente. Se conservan las muestras, el salto de análisis y el tiempo. Al decodificar se resta el desplazamiento de la altura base de cada cuerda. Dettato sigue recibiendo el audio original. Las predicciones alternativas solo se emparejan con los ataques después del consenso y se guardan para regeneración. No añaden notas al detector.
+
+Para probarlo en el editor local, elige la afinación y regenera desde Detección original. Desde el borrador se respetan sus notas y se reutilizan las pistas de ataques que coincidan exactamente en tiempo y altura al cambiar de afinación. Los trabajos antiguos no contienen estas pistas y requieren una nueva transcripción para obtenerlas. Los enlaces de YouTube locales tienen una nueva versión de caché. Los audios ya guardados se pueden reutilizar.
+
+El detector conserva la vía de graves y notas pedal. La segunda vía exige apoyo espectral en graves separados al menos un segundo, una predicción coincidente de sexta al aire y otras dos cuerdas al aire distintas en la misma afinación. Ante conflicto se mantiene la estándar. Las afinaciones Drop, cejillas, bajos residuales y capas de guitarra siguen siendo ambiguos.
+
+### Comparación controlada
+
+El conjunto de desarrollo incluyó 14 grabaciones. El conjunto de comparación incluyó 22 grabaciones de GuitarSet y Guitar-TECHS. Se reservaron seis más de GuitarSet para la comprobación final de esta iteración. Se remuestreó cada toma en dos alturas y se escaló el tiempo de las referencias. Dettato se ejecutó en la RTX 4060 sobre las 84 versiones, TabCNN en CPU con ONNX Runtime. La prueba simula una transposición sin reproducir el cambio de tensión o técnica de un instrumento real. TabCNN puede conocer material de GuitarSet. Estos datos no acreditan el mismo resultado en grabaciones comerciales.
+
+F1 de tablatura con la afinación **indicada** en los tres métodos, comparando altura, inicio, cuerda y traste.
+
+| Muestra | Anterior | Desplazar trastes | Adaptar frecuencias |
+| --- | ---: | ---: | ---: |
+| 22 tomas en Mi bemol | 48,78 % | 64,08 % | 69,97 % |
+| 22 tomas en Re | 47,89 % | 56,38 % | 65,83 % |
+| 6 finales en Mi bemol | 29,89 % | 63,48 % | 76,43 % |
+| 6 finales en Re | 37,60 % | 63,48 % | 75,81 % |
+
+En los primeros 44 casos se acertaron 2199 posiciones frente a 1566. Las posiciones correctas en ataques rápidos subieron de 449 a 541, las repetidas de 102 a 129, las de arpegio de 577 a 688 y las cuerdas al aire de 53 a 57. Los acordes de referencia con todas sus posiciones recuperadas subieron de 102 a 168. Las categorías se solapan. Los aciertos de inicio y altura pasaron de 2654 a 2656. La mejora se concentra en la digitación. En el subconjunto de diez tomas de acordes de Guitar-TECHS se perdieron 18 posiciones exactas entre las dos transposiciones.
+
+En automático solo se reconocieron 4 de 44 y 1 de 12 afinaciones transpuestas. En los demás casos se mantuvo la estándar. No se cambiaron las 47 grabaciones estándar de control. El F1 de posición exacta del primer lote en automático fue 13,28 % en Mi bemol y 12,22 % en Re, frente al 0 % anterior al seleccionar siempre estándar. Al exigir simultáneamente altura, cuerda y traste, una afinación uniformemente equivocada impide cualquier acierto de posición.
+
+En las pistas aisladas completas guardadas de Fuerza Oculta y Renacer, la pasada adicional de Mi bemol tardó 8,57 s y 8,32 s respectivamente, sin contar carga del proceso ni análisis de Re. Se encontraron 1086 y 877 pistas de posición compatibles con Mi bemol frente a cero utilizables en la salida estándar. No hay referencia de la interpretación real. En el trabajo completo nuevo de Fuerza Oculta se mantuvieron 1999 posiciones, con 1997 ataques idénticos en tiempo y altura, de los que 326 cambiaron de cuerda. Dos ataques difirieron en 87 y 57 ms.
+
+### Reproducción local
+
+Con las capturas locales del proyecto y soxr, ejecuta desde la raíz los siguientes comandos.
+
+```sh
+python -m benchmarks.tuned_audio prepare .lab/grid
+python -m benchmarks.tuned_audio blind .lab/gridblind
+python -m benchmarks.tuned_audio controls .lab/controlgrid
+```
+
+En la imagen CUDA con los pesos locales, monta o copia esos tres directorios con permiso de escritura y el script benchmarks/tuned_audio.py. Con PYTHONPATH=/app y HF_HUB_OFFLINE=1 ejecuta el script con el argumento infer seguido de la ruta para grid y gridblind por separado. Ejecuta después grids para cada uno de los tres directorios. Copia los resultados a sus rutas originales si no usaste montajes y ejecuta `python -m benchmarks.tuned_positions`. Las grabaciones, pesos y predicciones privadas no se incluyen en Git.

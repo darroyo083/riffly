@@ -114,13 +114,25 @@ def estimate_tuning(events: list[Detection], audio_path: Path, settings: Fingeri
         tuning = tuple(p - down for p in standard)
         low = [n for n in ordered if n.pitch == tuning[-1] and n.end-n.start >= .07]
         upper = [n for p in tuning[:-1] if len(counts[p]) >= 4 for n in counts[p]]
-        if len(low) < 5 or len(upper) < 4:
+        field = "eb_hint" if down == 1 else "d_hint"
+        # A low sixth string alone could also be a drop tuning. Seek
+        # corroboration on distinct higher strings in the same grid.
+        open_strings = {string for n in ordered if (hint := getattr(n, field))
+                        for string, fret in [hint] if 1 <= string < 6 and fret == 0
+                        and tuning[string-1] == n.pitch}
+        grid = len(open_strings) >= 2 and any(getattr(n, field) == (6, 0) for n in low)
+        pedal = len(low) >= 5 and len(upper) >= 4
+        if not (pedal or (grid and len(low) >= 2)):
             continue
         import soundfile as sf
         try:
             with sf.SoundFile(audio_path) as audio:
-                bass_hits = [n.start for n in sample(low) if supported(audio, n)]
-                if len(bass_hits) < 3 or bass_hits[-1] - bass_hits[0] < 2:
+                bass_hits = [n for n in sample(low) if supported(audio, n)]
+                if (grid and len(bass_hits) >= 2 and bass_hits[-1].start - bass_hits[0].start >= 1
+                        and any(getattr(n, field) == (6, 0) for n in bass_hits)):
+                    candidates.append(tuning)
+                    continue
+                if not pedal or len(bass_hits) < 3 or bass_hits[-1].start - bass_hits[0].start < 2:
                     continue
                 support = sum(supported(audio, n) for n in sample(upper))
         except (OSError, RuntimeError):

@@ -242,7 +242,7 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
         estimated = estimate_tuning(result.notes, transcription_audio, settings)
         if estimated != settings:
             name = "Mi bemol" if estimated.tuning[-1] == 39 else "Re estándar"
-            message = (f"Afinación estimada por los graves y las notas pedal: {name}. "
+            message = (f"Afinación estimada a partir del audio y las posiciones de guitarra: {name}. "
                        "Puedes cambiarla y regenerar la digitación sin transcribir de nuevo.")
             warning = f"{warning} {message}" if warning else message
             settings = estimated

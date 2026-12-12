@@ -3,7 +3,7 @@ from itertools import combinations
 from typing import NamedTuple
 
 from .harmony import conventional_grip, infer_scale, scale_window
-from .music import Detection, FingeringSettings, Note, Technique
+from .music import Detection, FingeringSettings, Note, Technique, tuning_for
 from .tuning import open_pedals
 
 Location = tuple[int, int]
@@ -148,6 +148,11 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                  evidence_weight: float = POSITION_EVIDENCE_WEIGHT) -> Arrangement:
     ordered = sorted(events, key=lambda event: (event.start, -event.confidence, event.pitch))
     tuning = settings.tuning
+    for down, field in enumerate(("eb_hint", "d_hint"), 1):
+        if tuning == tuple(p - down for p in tuning_for("guitar")):
+            ordered = [n.model_copy(update={"position_hint": getattr(n, field)})
+                       if getattr(n, field) else n for n in ordered]
+            break
     weights = WEIGHTS[settings.mode]
     pedals, reserved = (open_pedals(ordered, tuning) if settings.instrument != "bass"
                         and settings.mode in ("auto", "solo") else (set(), {}))

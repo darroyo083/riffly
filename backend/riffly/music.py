@@ -68,6 +68,8 @@ class Score(BaseModel):
 class Detection(EventTiming):
     pitch: int = Field(ge=0, le=127)
     position_hint: tuple[int, int] | None = None
+    eb_hint: tuple[int, int] | None = None
+    d_hint: tuple[int, int] | None = None
 
 
 def allocate_frets(events: list[Detection], tuning: tuple[int, ...]) -> list[Note]:
