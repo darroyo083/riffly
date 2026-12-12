@@ -187,3 +187,24 @@ En el primer lote, 22 transposiciones quedaron en estándar y 3 se asignaron al 
 Para reproducir el conjunto adicional, ejecuta `python -m benchmarks.tuned_audio validation .lab` con las grabaciones locales de fingering. Ejecuta las fases infer y grids del procedimiento anterior en validation3 y validation4. Desde la raíz, `python -m benchmarks.automatic_positions` evalúa las predicciones de los cinco directorios. Para comparar con 729bd30 usa el mismo script con el backend de ese commit primero en PYTHONPATH y Python con la opción -P. El script separa las etiquetas de evaluación de las entradas del detector.
 
 En el flujo local completo con Fuerza Oculta, el borrador pasó de 1999 a 2004 notas, manteniendo los 1999 pares de inicio y altura anteriores. Las detecciones sin posición bajaron de 29 a 24 y las repeticiones de igual altura en distinta cuerda entre 25 y 180 ms pasaron de 16 a 10. El control de alcance y cuerdas simultáneas no encontró infracciones. Con las detecciones guardadas de Renacer las repeticiones con cambio de cuerda pasaron de 16 a 11, aunque los saltos rápidos de cinco trastes o más entre dos notas pisadas pasaron de 15 a 16. Son medidas de ejecución y cobertura, sin referencia anotada de ninguno de los dos guitarristas.
+
+## Revisión para tocar con una guitarra
+
+En el editor local, abre una tablatura de guitarra en Auto o Solo. El selector Tablatura ofrece la mezcla editable y tres vistas de práctica de solo lectura. Puedes exportar la vista seleccionada a Guitar Pro o MIDI. El audio sigue siendo el de la pista elegida. Cambiar de vista no guarda cambios ni repite la transcripción.
+
+- **Digitación revisada** mantiene las alturas, inicios, finales y técnicas. Busca otra disposición en frases rápidas de al menos cuatro ataques. La programación dinámica compara posiciones de una o dos notas, el alcance, los cruces de cuerdas y los cambios de traste en función del tiempo. Se fijan los extremos de frase, cuerdas al aire, enlaces y técnicas. No se simplifican acordes de tres o más notas.
+- **Línea grave y Línea aguda** son arreglos de estudio. En series rápidas de voces paralelas permiten seguir una de las líneas y muestran cuántas notas se omiten. Admiten octavas móviles con ataques algo desfasados. En la línea grave se puede omitir una nota distante sostenida que interrumpe un patrón grave muy rápido. Una guitarra también puede tocar dobles notas. Estas vistas no identifican a intérpretes ni separan audio.
+
+Se midieron las dos últimas partituras de Glorius disponibles en el historial local, incluida la edición guardada de Renacer. El análisis espectral de la pista aislada respaldó varias parejas de alturas en torno a 2:52 de Fuerza Oculta y 4:38 de Renacer. La separación estéreo fue insuficiente para asignar guitarristas. En torno a 5:00 de Renacer se encontraron series de octavas con ataques separados hasta unos 47 ms. Un guitarrista puede ejecutar octavas con un barrido. Se conservan las dos voces en la revisión completa.
+
+| Medida antes y después | Fuerza Oculta | Renacer |
+| --- | ---: | ---: |
+| Ataques conservados | 2004 de 2004 | 3710 de 3710 |
+| Saltos rápidos de al menos cinco trastes | 7 → 4 | 6 → 3 |
+| Saltos rápidos de al menos tres cuerdas | 0 → 0 | 10 → 7 |
+| Dobles notas con al menos dos cuerdas intermedias | 2 → 1 | 95 → 79 |
+| Conflictos detectados de alcance o cuerda | 0 → 0 | 0 → 0 |
+
+Para repetir la medición usa `python -m benchmarks.playability archivo.json` con el objeto score. Los saltos rápidos se cuentan entre ataques individuales separados como máximo 180 ms, agrupando inicios dentro de 35 ms. El salto de traste excluye cuerdas al aire. Son indicadores de esfuerzo, no una valoración de la fidelidad al original. En 6915 notas anotadas de control dentro del límite de 24 trastes, la revisión cambió dos posiciones. La versión revisada es opcional, porque incluso un salto grande puede ser intencionado.
+
+Las pruebas de navegador de practice.spec.ts y review.spec.ts se ejecutaron con cada canción local. Se comprobó la reproducción, las tres vistas, la vuelta al original, los anchos de 320, 390 y 1440 píxeles y el recuento de ataques en los seis archivos Guitar Pro y seis MIDI. No se verificó la interpretación física con un guitarrista.

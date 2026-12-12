@@ -5,13 +5,20 @@ import { FingeringPanel } from './FingeringPanel';
 import { exportScore, parseParts, parseScore, type NotationMode } from './notation';
 import { ScoreView } from './ScoreView';
 import { Transport } from './Transport';
+import { soloPass } from './soloPass';
 
 const pageSize = 25;
 
 export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (job: Job) => void }) {
   const [combined, setDraft] = useState(job.score);
   const [view, setView] = useState('combined');
-  const draft = job.parts?.[Number(view)] ?? combined;
+  const [review, setReview] = useState<{ source: Draft; score: Draft } | null>(null);
+  const practice = view === 'review' || view === 'lower' || view === 'upper';
+  const preview = useMemo(() => {
+    if (!practice || !review || review.source !== combined) return null;
+    return view === 'review' ? review.score : soloPass(review.score, view === 'upper' ? 'upper' : 'lower').draft;
+  }, [practice, review, combined, view]);
+  const draft = preview ?? job.parts?.[Number(view)] ?? combined;
   const all = view === 'all' && job.parts;
   const readOnly = view !== 'combined';
   const [dirty, setDirty] = useState(false);
@@ -34,6 +41,22 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const duration = job.duration ?? 0;
   const strings = (draft.fingering ?? defaultFingering(job.track)).tuning.length;
   const busy = saving || regenerating;
+  const switchView = async (next: string) => {
+    if (['review', 'lower', 'upper'].includes(next) && review?.source !== combined) {
+      setRegenerating(true);
+      setError('');
+      try {
+        const score = await request<Draft>(`/jobs/${job.id}/practice`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(combined),
+        });
+        setReview({ source: combined, score });
+      } catch (reason) { setError((reason as Error).message); return; }
+      finally { setRegenerating(false); }
+    }
+    setEdit(null);
+    setView(next);
+  };
+  const canReview = job.track !== 'bass' && ['auto', 'solo'].includes((combined.fingering ?? defaultFingering(job.track)).mode);
   const parsed = useMemo(() => {
     try { return { score: all ? parseParts(all, duration, title) : parseScore(draft, job.track, duration, title, notation), failed: false }; }
     catch { return { score: null, failed: true }; }
@@ -122,7 +145,9 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${title}.${format}`;
+      const suffix = view === 'lower' ? ' · Línea grave' : view === 'upper' ? ' · Línea aguda' :
+        view === 'review' ? ' · Revisada' : '';
+      link.download = `${title}${suffix}.${format}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { setError('No se pudo exportar la tablatura.'); }
@@ -150,15 +175,20 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
         target="_blank" rel="noreferrer">{job.origin.credit}</a></>}
     </p>}
     {job.reused && <p className="notice" role="status">Se ha recuperado una transcripción anterior de este fragmento.</p>}
-    <div className="practice-toolbar" ref={toolbar}>
-      {job.parts && <label className="compact">Tablatura
-        <select value={view} onChange={event => { setEdit(null); setView(event.target.value); }} aria-label="Pista de tablatura">
+    {(job.parts || canReview) && <label className="compact">Tablatura
+        <select value={view} disabled={busy || Boolean(edit)} onChange={event => void switchView(event.target.value)} aria-label="Pista de tablatura">
           <option value="combined">Mezcla editable</option>
-          <option value="all">Todas las guitarras</option>
-          {job.parts.map((_, i) => <option key={i} value={i}>Guitarra {i+1}</option>)}
+          {canReview && <>
+            <option value="review">Digitación revisada</option>
+            <option value="lower">Línea grave</option>
+            <option value="upper">Línea aguda</option>
+          </>}
+          {job.parts && <option value="all">Todas las guitarras</option>}
+          {job.parts?.map((_, i) => <option key={i} value={i}>Guitarra {i+1}</option>)}
         </select>
-      </label>}
-      <Transport view={view} job={job} audio={audio} onError={setError}
+    </label>}
+    <div className="practice-toolbar" ref={toolbar}>
+      <Transport view={practice ? 'combined' : view} job={job} audio={audio} onError={setError}
         onFullscreen={toggleFullscreen} onExitFullscreen={exitFullscreen} />
       <div className="score-tools" aria-label="Vista de tablatura">
         <label className="compact">Notación<select value={notation} aria-label="Notación"
@@ -189,6 +219,11 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
       </div>
     </div>
     {job.warning && <p className="notice" role="status">{job.warning}</p>}
+    {preview && <p className="notice" role="status">
+      {view === 'review' ? 'Se conservan todas las notas y sus tiempos.' :
+        `Arreglo de práctica con ${combined.notes.length - preview.notes.length} notas omitidas. Puede combinar guitarras.`}
+      {' '}La exportación usa esta vista. El audio y la mezcla editable se conservan.
+    </p>}
     {Boolean(draft.unplaced_notes) && <p className="notice" role="status">
       {draft.unplaced_notes} notas quedaron fuera de esta digitación.
       {draft.out_of_range_notes == null

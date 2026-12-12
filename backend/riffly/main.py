@@ -438,6 +438,19 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             return updated
         raise HTTPException(409, "La tablatura cambió. Vuelve a abrirla antes de guardar.")
 
+    @app.post("/api/jobs/{job_id}/practice", response_model=Score)
+    def practice(job_id: UUID, draft: Score):
+        from .playability import review_positions
+
+        job = get_job(job_id)
+        if job["status"] != "ready":
+            raise HTTPException(409, "La transcripción todavía no está lista.")
+        settings = validated_settings(job, draft)
+        notes = review_positions(sorted(draft.notes, key=lambda n: n.start), settings)
+        reviewed = draft.model_copy(update={"notes": notes, "fingering": settings})
+        validated_settings(job, reviewed)
+        return reviewed
+
     @app.post("/api/jobs/{job_id}/fingering", response_model=Score)
     def regenerate(job_id: UUID, change: Regenerate):
         job = get_job(job_id)

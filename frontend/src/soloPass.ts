@@ -83,11 +83,32 @@ function separate(notes: Note[], tuning: number[], voice: Voice) {
   const pairs: Group[] = [];
   for (const n of notes) {
     const last = pairs.at(-1);
-    if (last && n.start - last[0].start <= .045 && !last.some(p => p.string === n.string)) last.push(n);
+    // Two pick attacks in a doubled octave may be staggered. Only extend
+    // the window for overlapping octaves, still requiring a moving series.
+    const octave = last?.length === 1 && last[0].end > n.start &&
+      Math.abs(pitch(last[0]) - pitch(n)) === 12;
+    if (last && n.start - last[0].start <= (octave ? .055 : .045) && !last.some(p => p.string === n.string)) last.push(n);
     else pairs.push([n]);
   }
   const muted = new Set<Note>();
   const spans: SoloPass['phrases'] = [];
+  // An isolated high sustain can interrupt a fast repeated bass line.
+  // Keep the sustain in the upper and complete arrangements.
+  if (voice === 'lower') {
+    for (let i = 1; i + 1 < notes.length; i++) {
+      const [a, high, b] = [notes[i-1], notes[i], notes[i+1]];
+      if (marked(a) || marked(b) || marked(high) || high.start <= a.start + .025 ||
+          b.start <= high.start + .025 || b.start - a.start > .15 ||
+          pitch(a) !== pitch(b) || pitch(high) - pitch(a) < 19 ||
+          high.end < b.end || Math.abs(high.string - a.string) < 3) continue;
+      const repeats = notes.slice(i+2, i+7).some(n => n.start > b.start + .04 &&
+        n.start - b.start < .16 && pitch(n) === pitch(a));
+      if (repeats && !notes[i-2]?.techniques?.length) {
+        muted.add(high);
+        spans.push({ start: a.start, end: high.end, omitted: 1, moved: 0 });
+      }
+    }
+  }
   const distance = (g: Group) => Math.abs(pitch(g[0]) - pitch(g[1]));
   const valid = (g: Group) => g.length === 2 && !g.some(marked) && distance(g) >= 2 &&
     distance(g) <= 12 && Math.abs(g[0].end - g[1].end) <= .075;
@@ -98,7 +119,8 @@ function separate(notes: Note[], tuning: number[], voice: Voice) {
     for (let j = i + 1; j < pairs.length; j++) {
       const current = pairs[j];
       const dt = current[0].start - pairs[j-1][0].start;
-      if (dt < .055 || dt > .36 || pairs[j-1].some(n => n.end > current[0].start + .055)) break;
+      const octaves = valid(current) && distance(current) === 12 && distance(pairs[i]) === 12;
+      if (dt < (octaves ? .045 : .055) || dt > .36 || pairs[j-1].some(n => n.end > current[0].start + .055)) break;
       if (current.length === 1 && j === last+1 && !marked(current[0])) continue;
       if (!valid(current) || Math.abs(distance(current) - distance(pairs[i])) > 1) break;
       series.push(current);
