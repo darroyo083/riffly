@@ -142,6 +142,35 @@ def repeated_position(events: list[Detection], index: int, begin: int, end: int,
     return observed if votes >= 2 else None
 
 
+def repeat_cost(previous: Detection, current: Detection, gap: float) -> float:
+    if (previous.pitch != current.pitch or not .025 < gap < .22 or previous.techniques
+            or current.techniques or previous.bend or current.bend):
+        return 0.
+    if previous.position_hint and current.position_hint and previous.position_hint != current.position_hint:
+        return 0.
+    return 2 * min(1., (.22 - gap) / .10)
+
+
+def release_repeats(ordered: list[Detection]) -> list[Detection]:
+    """Release short residual tails at an isolated reattack, keeping both onsets."""
+    result = ordered.copy()
+    for i, first in enumerate(ordered[:-1]):
+        second = ordered[i+1]
+        if first.pitch != second.pitch or not .04 < second.start - first.start < .20:
+            continue
+        if not 0 < first.end - second.start <= .16 or first.end > second.end + .03:
+            continue
+        if first.bend or second.bend or first.techniques or second.techniques:
+            continue
+        if first.position_hint and second.position_hint and first.position_hint != second.position_hint:
+            continue
+        if ((i and first.start - ordered[i-1].start < .04)
+                or (i+2 < len(ordered) and ordered[i+2].start - second.start < .04)):
+            continue
+        result[i] = first.model_copy(update={"end": second.start})
+    return result
+
+
 def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                  beam_width: int = 8, use_harmony: bool = True,
                  onset_group: float = ONSET_GROUP, release_tolerance: float = RELEASE_TOLERANCE,
@@ -151,8 +180,12 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
     for down, field in enumerate(("eb_hint", "d_hint"), 1):
         if tuning == tuple(p - down for p in tuning_for("guitar")):
             ordered = [n.model_copy(update={"position_hint": getattr(n, field)})
-                       if getattr(n, field) else n for n in ordered]
+                       if getattr(n, field) or (n.position_hint and n.position_hint not in
+                                                candidate_positions(n.pitch, tuning)) else n for n in ordered]
             break
+    prefer_repeats = settings.instrument != "bass" and settings.mode in ("auto", "solo")
+    if prefer_repeats:
+        ordered = release_repeats(ordered)
     weights = WEIGHTS[settings.mode]
     pedals, reserved = (open_pedals(ordered, tuning) if settings.instrument != "bass"
                         and settings.mode in ("auto", "solo") else (set(), {}))
@@ -230,6 +263,8 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                         last_index, last_location = state.last
                         string_gap = abs(string - last_location[0])
                         transition = weights.string_change * string_gap / (1 + 4 * gap)
+                        if prefer_repeats and string_gap:
+                            transition += repeat_cost(ordered[last_index], event, gap)
                         if gap < 0.6:
                             transition += 2.5 * sum(not matching_link(tech, last_location, location)
                                                    for tech in ordered[last_index].techniques if tech in LINKS)

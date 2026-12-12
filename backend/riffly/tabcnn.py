@@ -71,6 +71,27 @@ def add_position_evidence(detections, tablature):
     return detections
 
 
+def grid_vote(detections, grids):
+    """Compare the same detector with all grids before any consensus filtering."""
+    def weight(note):
+        return min(1.0, max(0.0, (note["end"] - note["start"]) / .16))
+
+    if len(grids) != 3 or not all(grids) or len(detections) < 12:
+        return 0
+    mass = sum(map(weight, detections))
+    scores = []
+    for tab in grids:
+        pairs = list(match_attacks(detections, tab))
+        shared = sum(min(weight(detections[i]), weight(tab[j])) for i, j in pairs)
+        scores.append((2 * shared / max(.001, mass + sum(map(weight, tab))), len(pairs)))
+    winner, runner, _ = sorted(range(3), key=lambda i: scores[i][0], reverse=True)
+    best, count = scores[winner]
+    if (count < 10 or best < .50 or best - scores[0][0] < .08
+            or best - scores[runner][0] < .02):
+        return 0
+    return winner
+
+
 def attach_grids(data):
     """Keep alternative strings out of pitch consensus and align after filtering."""
     for field, tab in data.pop("grids", {}).items():

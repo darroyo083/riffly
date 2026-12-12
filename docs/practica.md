@@ -162,3 +162,28 @@ python -m benchmarks.tuned_audio controls .lab/controlgrid
 ```
 
 En la imagen CUDA con los pesos locales, monta o copia esos tres directorios con permiso de escritura y el script benchmarks/tuned_audio.py. Con PYTHONPATH=/app y HF_HUB_OFFLINE=1 ejecuta el script con el argumento infer seguido de la ruta para grid y gridblind por separado. Ejecuta después grids para cada uno de los tres directorios. Copia los resultados a sus rutas originales si no usaste montajes y ejecuta `python -m benchmarks.tuned_positions`. Las grabaciones, pesos y predicciones privadas no se incluyen en Git.
+
+## Elección de afinación sin sexta cuerda y repeticiones rápidas
+
+En las nuevas transcripciones locales se comparan los ataques de Dettato con las tres salidas de TabCNN antes de aplicar el consenso. Se puntúa el F1 de altura e inicio con correspondencia uno a uno a 50 ms. Cada evento pesa en proporción a su duración hasta 160 ms y cada pareja aporta el mínimo de sus dos pesos. Así cuentan tanto las coincidencias como los ataques sin pareja. No se usa el nombre del archivo ni su referencia. El cálculo reutiliza las inferencias locales.
+
+Las evidencias de graves y cuerdas al aire conservan prioridad. Si no resuelven la afinación, se admite otra cuando la puntuación alcanza 0,50, supera en 0,08 a la estándar y en 0,02 a la segunda opción. Se requieren las tres predicciones, 12 ataques de entrada y 10 parejas. Si las dos hipótesis de graves compiten se conserva la estándar. No se activa en bajo ni sustituye una afinación manual. Una misma frase puede tocarse con varias afinaciones, y la coincidencia entre modelos no identifica al intérprete.
+
+En Auto y Solo, un ataque aislado que repite la misma altura entre 40 y 200 ms después puede cerrar la cola anterior al inicio del nuevo ataque. Se limitan los solapamientos a 160 ms y se protege una nota sostenida más de 30 ms después de la segunda. Se excluyen ataques agrupados, técnicas, bends y posiciones distintas respaldadas directamente por el modelo. Se favorece repetir sobre la misma cuerda en pasajes rápidos sin imponerla. La entrada se conserva para regenerar. No se suprimen octavas ni armonías por su intervalo. Se descartó penalizar todos los saltos rápidos de cuerda y traste porque reducía los aciertos de posición en los controles.
+
+### Comparación con 729bd30
+
+Las dos versiones usaron las mismas predicciones locales. Se compararon el recuento de coincidencias, el F1 por ataque, el solapamiento temporal y el F1 ponderado por duración. En desarrollo la variante ponderada reconoció 16 de 28 transposiciones y mantuvo los 47 controles que se usaron para comprobar los umbrales. Las 22 grabaciones adicionales se reservaron para evaluar la elección de afinación en esta iteración, con 16 de GuitarSet y 6 de EGSet12. Cada una aporta una versión estándar y dos transposiciones. No son 66 interpretaciones independientes.
+
+| Muestra | Afinación correcta antes y ahora | F1 de tablatura antes y ahora | F1 de notas antes y ahora |
+| --- | --- | --- | --- |
+| 56 transposiciones anteriores | 5 → 31 | 13,48 → 55,85 % | 82,46 → 82,60 % |
+| 44 transposiciones adicionales | 6 → 32 | 13,98 → 54,05 % | 84,12 → 84,08 % |
+| 47 controles estándar | 47 → 47 | 65,41 → 65,52 % | 80,09 → 80,09 % |
+| 22 originales estándar adicionales | 22 → 21 | 75,05 → 74,12 % | 85,77 → 85,77 % |
+
+En el primer lote, 22 transposiciones quedaron en estándar y 3 se asignaron al descenso equivocado. En el adicional fueron 11 y 1. Se produjo un falso cambio en una toma eléctrica estándar de EGSet12. Las transposiciones se hicieron por remuestreo con referencias de inicio y altura ajustadas. No sustituyen grabaciones de guitarras físicamente reafinadas. La mejora está en la posición, con escaso cambio en el F1 de notas. Las diferencias de F1 de tablatura son grandes porque con la afinación uniforme equivocada no pueden coincidir altura, cuerda y traste simultáneamente.
+
+Para reproducir el conjunto adicional, ejecuta `python -m benchmarks.tuned_audio validation .lab` con las grabaciones locales de fingering. Ejecuta las fases infer y grids del procedimiento anterior en validation3 y validation4. Desde la raíz, `python -m benchmarks.automatic_positions` evalúa las predicciones de los cinco directorios. Para comparar con 729bd30 usa el mismo script con el backend de ese commit primero en PYTHONPATH y Python con la opción -P. El script separa las etiquetas de evaluación de las entradas del detector.
+
+En el flujo local completo con Fuerza Oculta, el borrador pasó de 1999 a 2004 notas, manteniendo los 1999 pares de inicio y altura anteriores. Las detecciones sin posición bajaron de 29 a 24 y las repeticiones de igual altura en distinta cuerda entre 25 y 180 ms pasaron de 16 a 10. El control de alcance y cuerdas simultáneas no encontró infracciones. Con las detecciones guardadas de Renacer las repeticiones con cambio de cuerda pasaron de 16 a 11, aunque los saltos rápidos de cinco trastes o más entre dos notas pisadas pasaron de 15 a 16. Son medidas de ejecución y cobertura, sin referencia anotada de ninguno de los dos guitarristas.

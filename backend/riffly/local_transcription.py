@@ -92,7 +92,8 @@ class LocalDettato:
             from .tabcnn import attach_grids
             attach_grids(data)
             original = [Detection.model_validate(row) for row in data.get("original_notes", [])]
-            return Transcription([Detection.model_validate(row) for row in data["notes"]], data["bpm"], original or None)
+            return Transcription([Detection.model_validate(row) for row in data["notes"]], data["bpm"],
+                                 original or None, data.get("grid_vote", 0))
         except subprocess.TimeoutExpired as error:
             raise ProviderError("El transcriptor local agotó el tiempo de espera al procesar la pista.") from error
         except (OSError, ValueError, KeyError) as error:
@@ -131,8 +132,9 @@ def main(audio, original, output, track, duration, tabcnn):
         raise ValueError("Too many notes")
     tab = []
     grids = {}
+    vote = 0
     if tabcnn and track != "bass":
-        from .tabcnn import add_position_evidence, tabcnn_notes
+        from .tabcnn import add_position_evidence, grid_vote, tabcnn_notes
 
         status.write_text("tabcnn", encoding="utf-8")
         tab = tabcnn_notes(audio, tabcnn)
@@ -140,11 +142,12 @@ def main(audio, original, output, track, duration, tabcnn):
         for down, field in enumerate(("eb_hint", "d_hint"), 1):
             status.write_text(field, encoding="utf-8")
             grids[field] = tabcnn_notes(audio, tabcnn, down=down)
+        vote = grid_vote(notes, [tab, grids["eb_hint"], grids["d_hint"]])
     status.write_text("tempo", encoding="utf-8")
     mix, rate = librosa.load(original, sr=22050, mono=True)
     bpm, _ = librosa.beat.beat_track(y=mix, sr=rate, trim=False)
     tempo = float(np.ravel(bpm)[0])
-    Path(output).write_text(json.dumps({"notes": notes, "tab": tab, "grids": grids,
+    Path(output).write_text(json.dumps({"notes": notes, "tab": tab, "grids": grids, "grid_vote": vote,
                                         "bpm": round(tempo) if 40 <= tempo <= 240 else None}),
                             encoding="utf-8")
 

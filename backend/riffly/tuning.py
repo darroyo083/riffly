@@ -99,7 +99,8 @@ def supported(audio, note: Detection) -> bool:
     return len(prominent) >= 3 and any(h % 2 for h in prominent) and any(h % 2 == 0 for h in prominent)
 
 
-def estimate_tuning(events: list[Detection], audio_path: Path, settings: FingeringSettings) -> FingeringSettings:
+def estimate_tuning(events: list[Detection], audio_path: Path, settings: FingeringSettings,
+                    grid_vote: int = 0) -> FingeringSettings:
     """Only estimate uniform down-tunings for a fresh, standard guitar draft."""
     standard = tuning_for("guitar")
     if settings.tuning != standard or settings.instrument == "bass":
@@ -139,6 +140,8 @@ def estimate_tuning(events: list[Detection], audio_path: Path, settings: Fingeri
             return settings
         if support >= 3 and len(upper) > sum(len(counts[p]) for p in standard[:-1]):
             candidates.append(tuning)
+    if not candidates and grid_vote in (1, 2):
+        candidates.append(tuple(p - grid_vote for p in standard))
     if len(candidates) != 1:
         return settings
     return settings.model_copy(update={"tuning": candidates[0]})

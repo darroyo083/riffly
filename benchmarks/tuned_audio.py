@@ -4,12 +4,19 @@ import json
 import sys
 
 
-def prepare(root, folders=('generalization-holdout', 'generalization-confirmation', 'music-precision/development')):
+def prepare(root, folders=('generalization-holdout', 'generalization-confirmation', 'music-precision/development'),
+            paired=None):
+    import shutil
     import soxr
     import soundfile as sf
     root.mkdir(exist_ok=True, parents=True)
     for folder in folders:
         for file in sorted((Path('.lab') / folder).glob('*.wav')):
+            if paired is not None:
+                if file.stem not in paired:
+                    continue
+                for suffix in ('.wav', '.reference.json'):
+                    shutil.copyfile(file.with_suffix(suffix), root / (file.stem + '-0' + suffix))
             samples, rate = sf.read(file)
             for down in (1, 2):
                 ratio = 2 ** (down / 12)
@@ -22,6 +29,14 @@ def prepare(root, folders=('generalization-holdout', 'generalization-confirmatio
                     note['pitch'] -= down
                 ref['bpm'] = round((ref['bpm'] or 120)/ratio)
                 stem.with_suffix('.reference.json').write_text(json.dumps(ref))
+
+
+def validation(root):
+    first = {f'egset-{i:02}' for i in range(2, 13, 2)}
+    first.update(f'guitarset-{i}' for i in (120, 157, 181, 215, 240, 301))
+    second = {f'guitarset-{i}' for i in (121, 136, 180, 198, 241, 258, 275, 300, 318, 335)}
+    for folder, tracks in [('validation3', first), ('validation4', second)]:
+        prepare(root / folder, ('fingering',), paired=tracks)
 
 
 def infer(root):
@@ -65,5 +80,5 @@ def grids(root):
 
 
 if __name__ == '__main__':
-    {'prepare':prepare, 'infer':infer, 'controls':controls, 'grids':grids,
+    {'prepare':prepare, 'infer':infer, 'controls':controls, 'grids':grids, 'validation':validation,
      'blind':lambda root: prepare(root, ('practice-holdout',))}[sys.argv[1]](Path(sys.argv[2]))

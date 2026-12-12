@@ -44,6 +44,7 @@ class Transcription:
     notes: list[Detection]
     bpm: int | None
     original_notes: list[Detection] | None = None
+    grid_vote: int = 0
 
 
 class Transcriber(Protocol):

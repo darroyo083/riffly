@@ -290,7 +290,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         if model:
             identity.append(model)
             if local_transcriber and track != "bass":
-                identity.append("tabcnn-grid-v1")
+                identity.append("tabcnn-grid-v2")
         if profile != "stable":
             identity.append(profile)
         return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()

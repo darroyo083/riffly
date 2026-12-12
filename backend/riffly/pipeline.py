@@ -202,7 +202,8 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
                                                   precision=precision, review=review, progress=report)
                     if not take.notes:
                         break
-                    settings = estimate_tuning(take.notes, path, default_fingering(job["track"]))
+                    settings = estimate_tuning(take.notes, path, default_fingering(job["track"]),
+                                               getattr(take, "grid_vote", 0))
                     draft = arrange_score(take.notes, job["bpm"] or result.bpm or 120, settings)
                     if not draft.notes:
                         break
@@ -239,7 +240,7 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
         warning = f"{warning} {message}" if warning else message
     settings = default_fingering(job["track"])
     if local_stem is not None and local_transcriber:
-        estimated = estimate_tuning(result.notes, transcription_audio, settings)
+        estimated = estimate_tuning(result.notes, transcription_audio, settings, getattr(result, "grid_vote", 0))
         if estimated != settings:
             name = "Mi bemol" if estimated.tuning[-1] == 39 else "Re estándar"
             message = (f"Afinación estimada a partir del audio y las posiciones de guitarra: {name}. "
