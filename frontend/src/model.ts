@@ -40,6 +40,8 @@ export interface Job {
   progress: number;
   duration: number | null;
   score: Draft | null;
+  parts?: Draft[];
+  profile?: string;
   error: string | null;
   warning: string | null;
   detail: string | null;

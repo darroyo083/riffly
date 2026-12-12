@@ -123,7 +123,7 @@ export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onEr
     };
   }, [audio, onError, toolbar, workspace]);
 
-  useEffect(() => { instance.current?.renderScore(score); }, [score]);
+  useEffect(() => { instance.current?.renderScore(score, score.tracks.map(track => track.index)); }, [score]);
 
   useEffect(() => {
     const api = instance.current;

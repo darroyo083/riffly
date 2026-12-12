@@ -14,6 +14,7 @@ interface Capabilities {
   original_transcriber: string | null;
   isolated_stems: ('guitar' | 'bass')[];
   local_models: IsolationModel[];
+  precision_ready?: boolean;
   local_transcriber?: string | null;
 }
 
@@ -23,6 +24,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const [video, setVideo] = useState<{ url: string; segment: Segment } | null>(null);
   const [track, setTrack] = useState<Track>('guitar');
   const [separate, setSeparate] = useState(false);
+  const [precision, setPrecision] = useState(false);
+  const [multi, setMulti] = useState(false);
   const [pickedModel, setPickedModel] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [sending, setSending] = useState(false);
@@ -34,6 +37,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
     model.stems.includes(track === 'bass' ? 'bass' : 'guitar') && (model.id !== 'demucs-6s' || model.device === 'cpu'));
   const defaultModel = models[0]?.id ?? '';
   const isolation = pickedModel === '' || models.some(model => model.id === pickedModel) ? pickedModel ?? '' : defaultModel;
+  const experimental = isolation && track !== 'bass' && capabilities?.local_transcriber;
+  const profile = !experimental ? 'stable' : precision ? (multi ? 'both' : 'precision') : multi ? 'multi' : 'stable';
   const remoteIsolation = !isolation && canSeparate && separate;
 
   useEffect(() => {
@@ -59,6 +64,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
     event.preventDefault();
     if ((source === 'file' && !file) || (source === 'youtube' && !video)) return;
     const form = new FormData(event.currentTarget);
+    form.set('profile', profile);
     form.set('separate', String(remoteIsolation));
     if (isolation) form.set('isolation_model', isolation);
     if (!form.get('bpm')) form.delete('bpm');
@@ -66,12 +72,14 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
     setError('');
     try {
       if (source === 'youtube' && video) {
-        onJob(await request<Job>('/youtube/jobs', {
+        const imported = await request<Job>('/youtube/jobs', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: video.url, ...video.segment, track,
+          body: JSON.stringify({ url: video.url, ...video.segment, track, profile,
             separate: remoteIsolation, isolation_model: isolation || null,
             bpm: form.get('bpm') ? Number(form.get('bpm')) : null }),
-        }));
+        });
+        onJob(imported.reused && imported.status === 'ready'
+          ? { ...await request<Job>(`/jobs/${imported.id}`), reused: true } : imported);
       } else if (file) {
         form.set('audio', file);
         onJob(await request<Job>('/jobs', { method: 'POST', body: form }));
@@ -128,8 +136,17 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
       </select></label>}
       {!isolation && canSeparate && <label className="check"><input type="checkbox" checked={separate}
         onChange={event => setSeparate(event.target.checked)} /> Aislar el instrumento de la mezcla</label>}
+      {experimental && <fieldset className="experiments">
+        <legend>Precisión local</legend>
+        <label className="check"><input type="checkbox" checked={precision} disabled={!capabilities?.precision_ready}
+          onChange={event => setPrecision(event.target.checked)} />Máxima precisión · Experimental</label>
+        <small>{capabilities?.precision_ready ? 'Dettato + YourMT3+ + TabCNN. Puede tardar varios minutos y perder ataques rápidos.' : 'Faltan los modelos locales de YourMT3+ o TabCNN.'}</small>
+        <label className="check"><input type="checkbox" checked={multi}
+          onChange={event => setMulti(event.target.checked)} />Separación multipista de guitarras · Experimental</label>
+        <small>Busca dos posiciones estéreo persistentes. Si son ambiguas, conserva la mezcla.</small>
+      </fieldset>}
       {capabilities && isolation && capabilities.local_transcriber &&
-        <p className="provider-help">La pista se aislará y transcribirá en este equipo con {capabilities.local_transcriber}.</p>}
+        <p className="provider-help">La pista se aislará y transcribirá en este equipo con {experimental && precision ? "Dettato, YourMT3+ y TabCNN" : capabilities.local_transcriber}{profile === "stable" ? " · Estable" : ""}.</p>}
       {capabilities && !(isolation && capabilities.local_transcriber) && <p className="provider-help">{isolation ? 'La pista aislada' : 'El audio'} se enviará a {capabilities.transcriber}
         {remoteIsolation ? ` y a los separadores que hagan falta (${capabilities.separator}).` : '.'}
         {remoteIsolation && capabilities.original_transcriber &&

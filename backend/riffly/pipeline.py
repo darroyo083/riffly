@@ -1,3 +1,4 @@
+import json
 import logging
 import shutil
 import subprocess
@@ -175,11 +176,42 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
                                             if warning else providers.transcription)
         progress("detecting", detail=transcriber.name, warning=warning)
         transcription_audio = input_audio if local_stem else target or input_audio
+        profile = job.get("profile", "stable")
+        precision = profile in ("precision", "both")
+        multi = profile in ("multi", "both")
         if local_transcriber:
             result = transcriber.transcribe(
                 transcription_audio, job["track"], duration, tempo_audio=original,
-                progress=lambda fraction, detail: progress("detecting", detail=detail, fraction=fraction),
+                **({"precision": True} if precision else {}),
+                progress=lambda fraction, detail: progress("detecting", detail=detail, fraction=fraction / 3 if multi else fraction),
             )
+            if multi:
+                from .spatial import split
+
+                manifest = folder / "parts.json"
+                manifest.unlink(missing_ok=True)
+                progress("detecting", detail="Buscando posiciones estéreo persistentes", fraction=.33)
+                paths = split(transcription_audio)
+                parts = []
+                for i, path in enumerate(paths):
+                    def report(value, detail):
+                        progress("detecting", fraction=(i+1+value)/3, detail=f"Guitarra {i+1} · {detail}")
+
+                    take = transcriber.transcribe(path, job["track"], duration, tempo_audio=original,
+                                                  precision=precision, progress=report)
+                    if not take.notes:
+                        break
+                    draft = arrange_score(take.notes, job["bpm"] or result.bpm or 120, default_fingering(job["track"]))
+                    if not draft.notes:
+                        break
+                    parts.append(draft.model_dump())
+                if len(parts) == 2:
+                    manifest.write_text(json.dumps(parts))
+                    warning = "Dos posiciones estéreo estimadas. Puede haber efectos o varias guitarras en cada pista."
+                else:
+                    for path in paths:
+                        path.unlink(missing_ok=True)
+                    warning = "Número de guitarras incierto. Se conserva la tablatura conjunta por falta de separación fiable."
         elif isinstance(transcriber, MuScriptor) and local_stem:
             result = transcriber.transcribe(transcription_audio, job["track"], duration,
                                             progress=lambda fraction: progress("detecting", detail=transcriber.name,
@@ -200,4 +232,5 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
     progress("arranging", warning=warning)
     score = arrange_score(notes_for_job(result.notes, job), job["bpm"] or result.bpm or 120,
                           default_fingering(job["track"]))
-    return duration, score, warning, result.notes, isolated_by, transcriber.name
+    label = "Dettato + YourMT3+ + TabCNN · local" if precision else transcriber.name
+    return duration, score, warning, result.notes, isolated_by, label

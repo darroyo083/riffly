@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,7 @@ class LocalDettato:
         self.tabcnn = path if path and path.is_file() else None
         self.name = "Dettato + TabCNN · local" if self.tabcnn else "Dettato · GPU local"
 
-    def transcribe(self, audio, track, duration, *, tempo_audio=None, progress=None):
+    def transcribe(self, audio, track, duration, *, tempo_audio=None, progress=None, precision=False):
         result_path = audio.parent / ".dettato.json"
         status_path = result_path.with_suffix(".progress")
         status_path.unlink(missing_ok=True)
@@ -48,10 +49,19 @@ class LocalDettato:
                     errors.seek(max(0, errors.tell() - 3500))
                     logging.getLogger(__name__).error("Dettato failed: %s", errors.read().decode(errors="replace"))
                     raise ProviderError("Falló el transcriptor local Dettato. Revisa CUDA y los pesos instalados.")
+                if precision:
+                    if progress:
+                        progress(.92, "YourMT3+ · contrastando ataques con Dettato y TabCNN")
+                    env = dict(os.environ, MT3_CHECKPOINT_DIR="/opt/mt3/checkpoints",
+                               PYTHONPATH="/opt/mt3/mt3-infer:/opt/mt3/mt3-deps", HF_HUB_OFFLINE="1")
+                    run = subprocess.run([sys.executable, "-m", "riffly.ensemble", str(audio),
+                                          str(result_path), str(duration)], env=env, timeout=1800)
+                    if run.returncode:
+                        raise ProviderError("Falló YourMT3+ local. Revisa los pesos y las dependencias de CUDA.")
             data = json.loads(result_path.read_text(encoding="utf-8"))
             return Transcription([Detection.model_validate(row) for row in data["notes"]], data["bpm"])
         except subprocess.TimeoutExpired as error:
-            raise ProviderError("Dettato tardó demasiado al transcribir la pista aislada.") from error
+            raise ProviderError("El transcriptor local agotó el tiempo de espera al procesar la pista.") from error
         except (OSError, ValueError, KeyError) as error:
             raise ProviderError("No se pudo leer el resultado del transcriptor local.") from error
         finally:
@@ -84,16 +94,18 @@ def main(audio, original, output, track, duration, tabcnn):
              if int(pitch) in pitch_range(track) and 0 <= start < min(end, duration)]
     if len(notes) > 18000:
         raise ValueError("Too many notes")
+    tab = []
     if tabcnn and track != "bass":
         from .tabcnn import add_position_evidence, tabcnn_notes
 
         status.write_text("tabcnn", encoding="utf-8")
-        add_position_evidence(notes, tabcnn_notes(audio, tabcnn))
+        tab = tabcnn_notes(audio, tabcnn)
+        add_position_evidence(notes, tab)
     status.write_text("tempo", encoding="utf-8")
     mix, rate = librosa.load(original, sr=22050, mono=True)
     bpm, _ = librosa.beat.beat_track(y=mix, sr=rate, trim=False)
     tempo = float(np.ravel(bpm)[0])
-    Path(output).write_text(json.dumps({"notes": notes, "bpm": round(tempo) if 40 <= tempo <= 240 else None}),
+    Path(output).write_text(json.dumps({"notes": notes, "tab": tab, "bpm": round(tempo) if 40 <= tempo <= 240 else None}),
                             encoding="utf-8")
 
 

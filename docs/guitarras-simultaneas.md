@@ -1,6 +1,6 @@
 # Guitarras simultáneas y asignación de notas
 
-El experimento recuperó dos pistas cuando cada guitarra ocupaba una posición estéreo fija. En duetos reales con la misma señal en ambos canales, el modelo Lead/Rhythm dejó ambas guitarras en la misma salida con frecuencia. Riffly conserva el flujo habitual. El reproductor experimental está en `.lab/music-precision/players/comparar.html` y funciona sin conexión.
+El experimento recuperó dos pistas cuando cada guitarra ocupaba una posición estéreo fija. En duetos reales con la misma señal en ambos canales, el modelo Lead/Rhythm dejó ambas guitarras en la misma salida con frecuencia. La interfaz principal incluye ahora un modo multipista opcional para YouTube y archivos. [Uso de los perfiles](precision-musical.md#perfiles-experimentales-integrados-en-riffly). El reproductor experimental está en `.lab/music-precision/players/comparar.html` y funciona sin conexión.
 
 ## Qué se midió
 
@@ -56,3 +56,19 @@ python -m benchmarks.players_preview
 ```
 
 Se exportaron y reimportaron con alphaTab seis archivos GP7. Se comprobaron los ataques, cuerdas y trastes frente a la partitura renderizada. La página local incluye audio y tablaturas de esos ejemplos. La prueba de Edge comprobó reproducción, volumen, silencio, solo, selección de pista y descarga. La página no procesa canciones nuevas.
+## Confirmación independiente en la aplicación
+
+Se reservaron demo4 y demo8 de Real/test de GuitarDuets. Para cada toma se evaluó el tramo 8–18 s y se usó como consulta el audio aislado de 19–29 s para Banquet. Las plantillas NMF usaron hasta 17 s desde el segundo 19. Las consultas son una ventaja experimental que habitualmente falta en un enlace de YouTube.
+
+| SI-SDR por guitarra en dB | Mezcla publicada | Banquet | NMF con ejemplos |
+|---|---:|---:|---:|
+| demo4, guitarra 1 | 5,40 | 5,61 | 5,98 |
+| demo4, guitarra 2 | −4,83 | −8,47 | −1,24 |
+| demo8, guitarra 1 | 3,78 | 3,67 | 3,45 |
+| demo8, guitarra 2 | −5,30 | −5,36 | −2,33 |
+
+Se ejecutó Banquet en CUDA con el checkpoint ev-pre-aug, cargando estrictamente los pesos del modelo y de PaSST. La inferencia usó el módulo de separación directamente, un ejemplo por lote y una pasada por objetivo. Las clases de entrenamiento de Lightning y métricas se sustituyeron por clases base para cargar el módulo de inferencia. Los resultados desaconsejan usarlo para atribuir identidad entre acústicas parecidas. Las dos mezclas originales hicieron que el detector espacial se abstuviera. [Banquet, revisión probada](https://github.com/kwatcharasupat/query-bandit/tree/79ed5bb75e5c3a40cd319d9d990cee913fc65c26) · [Checkpoint](https://zenodo.org/records/13694558)
+
+Al volver a mezclar las pistas aisladas con ganancias laterales fijas y panoramas −0,65 y +0,65, el inversor alcanzó cerca de 74,4 dB en las cuatro fuentes. En demo4, al pasar el WAV por la aplicación completa con BS-RoFormer-SW, el SI-SDR fue 59,80 y 62,80 dB. El valor de partida de la guitarra combinada fue 0,24 dB por fuente. En Edge se verificaron la reproducción de la segunda guitarra, el mezclador, solo, silencio y el archivo GP7 reimportado con 25 y 55 ataques. Este resultado corresponde a una remezcla controlada, con dos fuentes y ganancias constantes.
+
+El diagnóstico de seguimiento melódico de `benchmarks/voice_tracking.py` asigna cada ataque por distancia tonal, tiempo desde el último ataque y ocupación de la voz. Recibe notas de referencia perfectas y compara ambas permutaciones de identidad. En las armonizaciones paralelas de tercera, quinta y octava acertó 36 de 38 en cada una. En los cinco dúos independientes del ensayo anterior acertó 341 de 589, frente a 410 al asignar todo a la voz mayoritaria conociendo las etiquetas. Las voces se cruzan y una guitarra puede ejecutar varias notas. El algoritmo se mantiene como diagnóstico.

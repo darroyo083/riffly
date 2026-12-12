@@ -43,7 +43,7 @@ class Jobs:
                 db.execute("ALTER TABLE jobs ADD COLUMN warning TEXT")
             if "detections" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN detections TEXT")
-            for name in ("origin", "cache_key"):
+            for name in ("origin", "cache_key", "profile"):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
             for name, kind in (("started", "REAL"), ("finished", "REAL"), ("detail", "TEXT"),
@@ -64,6 +64,7 @@ class Jobs:
         if row is None:
             return None
         job = dict(row)
+        job["profile"] = job.get("profile") or "stable"
         if "origin" in job:
             job["origin"] = json.loads(job["origin"]) if job["origin"] else None
         job.pop("cache_key", None)
@@ -82,18 +83,18 @@ class Jobs:
 
     def create(self, job):
         with self.connection() as db:
-            db.execute("INSERT INTO jobs(id,name,extension,track,separate,bpm,created,isolation_model) "
-                       "VALUES (:id,:name,:extension,:track,:separate,:bpm,:created,:isolation_model)",
-                       {"isolation_model": None} | job)
+            db.execute("INSERT INTO jobs(id,name,extension,track,separate,bpm,created,isolation_model,profile) "
+                       "VALUES (:id,:name,:extension,:track,:separate,:bpm,:created,:isolation_model,:profile)",
+                       {"isolation_model": None, "profile": "stable"} | job)
         return self.get(job["id"])
 
     def create_import(self, job):
         with self.connection() as db:
             row = db.execute("""
-                INSERT INTO jobs(id,name,extension,track,separate,bpm,created,origin,cache_key,isolation_model)
-                VALUES (:id,:name,:extension,:track,:separate,:bpm,:created,:origin,:cache_key,:isolation_model)
+                INSERT INTO jobs(id,name,extension,track,separate,bpm,created,origin,cache_key,isolation_model,profile)
+                VALUES (:id,:name,:extension,:track,:separate,:bpm,:created,:origin,:cache_key,:isolation_model,:profile)
                 ON CONFLICT DO NOTHING RETURNING *
-            """, {"isolation_model": None} | job).fetchone()
+            """, {"isolation_model": None, "profile": "stable"} | job).fetchone()
             if row:
                 return self.serialize(row) | {"reused": False}
             existing = db.execute("SELECT * FROM jobs WHERE cache_key=? AND status NOT IN ('failed','deleting')",
@@ -107,7 +108,7 @@ class Jobs:
     def list(self):
         with self.connection() as db:
             rows = db.execute("SELECT id,name,track,separate,bpm,created,status,duration,error,warning,revision,origin,"
-                              "started,finished,detail,isolated_by,isolation_model,work_progress,eta_at,transcribed_by,"
+                              "started,finished,detail,isolated_by,isolation_model,profile,work_progress,eta_at,transcribed_by,"
                               "NULL AS score FROM jobs "
                               "WHERE status <> 'deleting' ORDER BY created DESC")
             return [self.serialize(row) for row in rows]

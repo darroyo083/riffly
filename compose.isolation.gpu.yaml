@@ -9,5 +9,9 @@ services:
       RIFFLY_LOCAL_TRANSCRIBER: "${RIFFLY_LOCAL_TRANSCRIBER:-dettato}"
       HF_HOME: /app/data/dettato-cache
       RIFFLY_ISOLATION_EXPERIMENTAL: "${RIFFLY_ISOLATION_EXPERIMENTAL:-0}"
+    volumes:
+      - "./.lab/music-precision/mt3-infer:/opt/mt3/mt3-infer:ro"
+      - "./.lab/music-precision/mt3-deps:/opt/mt3/mt3-deps:ro"
+      - "./.lab/music-precision/checkpoints:/opt/mt3/checkpoints:ro"
     mem_limit: 6g
     gpus: all

@@ -38,7 +38,7 @@ def tabcnn_notes(audio, model_path):
     return notes
 
 
-def add_position_evidence(detections, tablature):
+def match_attacks(detections, tablature):
     by_pitch = defaultdict(list)
     for index, note in enumerate(tablature):
         by_pitch[note["pitch"]].append((note["start"], index))
@@ -58,5 +58,10 @@ def add_position_evidence(detections, tablature):
             continue
         assigned.add(index)
         used.add(j)
+        yield index, j
+
+
+def add_position_evidence(detections, tablature):
+    for index, j in match_attacks(detections, tablature):
         detections[index]["position_hint"] = [tablature[j]["string"], tablature[j]["fret"]]
     return detections

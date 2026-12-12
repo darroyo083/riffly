@@ -44,7 +44,11 @@ class YouTubeLink(BaseModel):
     url: str = Field(max_length=2048)
 
 
+Profile = Literal["stable", "precision", "multi", "both"]
+
+
 class YouTubeRequest(YouTubeLink):
+    profile: Profile = "stable"
     start: float | None = None
     end: float | None = None
     track: Track = "guitar"
@@ -148,6 +152,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                 return isolation.wait_for_stem(audio, job["name"], model, stem, report, stop)
 
             try:
+                check_profile(job["profile"], job["track"], model)
                 if origin and not (source.is_file() or (folder / "audio.wav").is_file()):
                     folder.mkdir(exist_ok=True)
                     if model:
@@ -168,6 +173,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                 terminal = {"duration": duration, "score": score.model_dump_json(), "warning": warning,
                             "detections": DETECTIONS.dump_json(detections).decode(), "isolated_by": isolated_by,
                             "transcribed_by": transcribed_by}
+            except HTTPException as error:
+                terminal = {"error": error.detail}
             except (AudioError, YouTubeError) as error:
                 terminal = {"error": str(error)}
             except InterruptedError:
@@ -246,7 +253,21 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         if separate and not providers.separators(stem):
             raise HTTPException(422, "El separador configurado no ofrece esta pista aislada.")
 
-    def youtube_cache_key(origin: dict, track: Track, separate: bool, bpm: int | None, model=None) -> str:
+    def precision_ready():
+        return bool(local_transcriber and local_transcriber.tabcnn and
+                    Path("/opt/mt3/mt3-infer/mt3_infer").is_dir() and
+                    any(Path("/opt/mt3/checkpoints/yourmt3").glob("*/last.ckpt")) and
+                    Path("/opt/mt3/mt3-deps/transformers").is_dir())
+
+    def check_profile(profile, track, model):
+        if profile == "stable":
+            return
+        if not model or not local_transcriber or track == "bass":
+            raise HTTPException(422, "Los perfiles experimentales requieren guitarra y aislamiento local CUDA.")
+        if profile in ("precision", "both") and not precision_ready():
+            raise HTTPException(422, "Faltan los pesos locales de YourMT3+ o TabCNN.")
+
+    def youtube_cache_key(origin: dict, track: Track, separate: bool, bpm: int | None, model=None, profile="stable") -> str:
         stem = "bass" if track == "bass" else "guitar"
         services = [local_transcriber if model and local_transcriber else providers.transcription,
                     *(providers.separators(stem) if separate else ())]
@@ -254,6 +275,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         identity = ["youtube", origin["video_id"], origin["start"], origin["end"], track, separate, bpm or None, provider_key]
         if model:
             identity.append(model)
+        if profile != "stable":
+            identity.append(profile)
         return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
     @app.get("/api/health")
@@ -269,6 +292,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             "separator": ", ".join(provider.name for provider in separators) or None,
             "isolated_stems": sorted({stem for provider in separators for stem in provider.stems}),
             "local_models": isolation.options(),
+            "precision_ready": precision_ready(),
             "local_transcriber": local_transcriber.name if local_transcriber else None,
         }
 
@@ -279,6 +303,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
     @app.post("/api/jobs", status_code=202)
     def submit(
         audio: Annotated[UploadFile, File()],
+        profile: Annotated[Profile, Form()] = "stable",
         track: Annotated[Track, Form()] = "guitar",
         separate: Annotated[bool, Form()] = False,
         isolation_model: Annotated[str | None, Form(max_length=48)] = None,
@@ -291,6 +316,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         if audio.size is not None and not 0 < audio.size <= UPLOAD_LIMIT:
             raise HTTPException(413, "El archivo debe tener entre 1 byte y 100 MB.")
         check_separation(track, separate, isolation_model)
+        check_profile(profile, track, isolation_model)
         job_id = str(uuid4())
         folder = jobs.root / job_id
         folder.mkdir()
@@ -306,7 +332,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                     raise HTTPException(400, "El archivo está vacío.")
             result = jobs.create({
                 "id": job_id, "name": name, "extension": extension, "track": track,
-                "separate": separate, "bpm": bpm or 0, "created": time.time(), "isolation_model": isolation_model,
+                "separate": separate, "bpm": bpm or 0, "created": time.time(), "isolation_model": isolation_model, "profile": profile,
             })
         except Exception:
             shutil.rmtree(folder)
@@ -316,14 +342,19 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
 
     @app.get("/api/jobs/{job_id}")
     def status(job_id: UUID):
-        return get_job(job_id)
+        job = get_job(job_id)
+        parts = jobs.root / str(job_id) / "parts.json"
+        if job["status"] == "ready" and parts.is_file():
+            job["parts"] = json.loads(parts.read_text())
+        return job
 
     @app.post("/api/jobs/{job_id}/retry", status_code=202)
     def retry_job(job_id: UUID):
         existing = get_job(job_id)
+        check_profile(existing["profile"], existing["track"], existing["isolation_model"])
         origin = existing["origin"]
         cache_key = (youtube_cache_key(origin, existing["track"], existing["separate"], existing["bpm"],
-                                       existing["isolation_model"]) if origin else None)
+                                       existing["isolation_model"], existing["profile"]) if origin else None)
         outcome, job = jobs.retry(str(job_id), cache_key)
         if outcome == "missing":
             raise HTTPException(404, "La transcripción no existe.")
@@ -331,6 +362,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(409, "Solo se pueden reintentar las transcripciones fallidas.")
         if outcome == "queued":
             wake.set()
+        elif job["status"] == "ready":
+            return status(UUID(job["id"]))
         return job
 
     @app.delete("/api/jobs/{job_id}", status_code=204)
@@ -356,6 +389,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
 
     @app.post("/api/youtube/jobs", status_code=202)
     def submit_youtube(link: YouTubeRequest):
+        check_profile(link.profile, link.track, link.isolation_model)
         check_separation(link.track, link.separate, link.isolation_model)
         try:
             identifier = video_id(link.url)
@@ -365,11 +399,11 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(error.status, str(error)) from error
         origin = {"video_id": identifier, "start": start, "end": end,
                   "at_end": end == round(metadata["duration"], 3)}
-        cache_key = youtube_cache_key(origin, link.track, link.separate, link.bpm, link.isolation_model)
+        cache_key = youtube_cache_key(origin, link.track, link.separate, link.bpm, link.isolation_model, link.profile)
         job = jobs.create_import({
             "id": str(uuid4()), "name": f"{metadata['title']}.wav", "extension": ".wav",
             "track": link.track, "separate": link.separate, "bpm": link.bpm or 0, "created": time.time(),
-            "origin": json.dumps(origin), "cache_key": cache_key, "isolation_model": link.isolation_model,
+            "origin": json.dumps(origin), "cache_key": cache_key, "isolation_model": link.isolation_model, "profile": link.profile,
         })
         if not job["reused"]:
             wake.set()
@@ -411,6 +445,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
     def audio(job_id: UUID, source: str):
         job = get_job(job_id)
         stems = {"original": "audio.wav", "isolated": "bass.wav" if job["track"] == "bass" else "guitar.wav"}
+        if job["profile"] in ("multi", "both") and (jobs.root / str(job_id) / "parts.json").is_file():
+            stems.update({f"part{i}": f"part{i}.wav" for i in range(2)})
         if job["status"] != "ready" or source not in stems or (source == "isolated" and not job["has_isolated"]):
             raise HTTPException(404, "La pista de audio no está disponible.")
         path = jobs.root / str(job_id) / stems[source]

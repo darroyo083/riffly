@@ -131,6 +131,22 @@ export function parseScore(draft: Draft, track: Track, duration: number, title: 
   return score;
 }
 
+export function parseParts(parts: Draft[], duration: number, title: string) {
+  const text = parts.map((part, i) => {
+    const source = toAlphaTex(part, 'guitar', duration);
+    return i ? source.slice(source.indexOf('\\track')) : source;
+  }).join('\n');
+  const score = importer.ScoreLoader.loadAlphaTex(text, new Settings());
+  score.title = title;
+  score.tracks.forEach((track, i) => {
+    track.name = 'Guitarra ' + (i + 1);
+    track.shortName = 'G' + (i + 1);
+    track.playbackInfo.primaryChannel = i * 2;
+    track.playbackInfo.secondaryChannel = i * 2 + 1;
+  });
+  return score;
+}
+
 export function exportScore(score: model.Score, format: 'gp' | 'mid') {
   if (format === 'gp') return new exporter.Gp7Exporter().export(score, new Settings());
   const file = new midi.MidiFile();

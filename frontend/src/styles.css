@@ -208,3 +208,6 @@ footer a, .provider-help a { color: inherit; }
   .score-tools .compact { gap: 4px; }
   .score-tools .compact select { padding-inline: 5px; }
 }
+.experiments { display: grid; gap: .55rem; margin: 0; padding: 1rem; border: 1px solid currentColor; border-radius: .75rem; min-width: 0; }
+.experiments legend { padding: 0 .4rem; font-weight: 650; }
+.experiments small { margin: -.25rem 0 .35rem 1.65rem; line-height: 1.45; opacity: .8; }
