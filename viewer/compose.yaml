@@ -1,0 +1,28 @@
+name: riffly-viewer
+services:
+  viewer:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    cpus: 0.4
+    environment:
+      VIRTUAL_HOST: viewer.example.org
+      VIRTUAL_PORT: 8080
+      LETSENCRYPT_HOST: viewer.example.org
+      HTTPS_METHOD: redirect
+      NGINX_ENTRYPOINT_QUIET_LOGS: "1"
+    expose: ["8080"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./account:/etc/nginx/viewer.passwd:ro
+      - ./site:/srv:ro
+    networks: [proxy]
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+networks:
+  proxy:
+    external: true
+    name: nginx-proxy

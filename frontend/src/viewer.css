@@ -1,0 +1,6 @@
+.library { display: grid; gap: 8px; font-size: .95rem; font-weight: 650; color: var(--muted); }
+.library select { width: 100%; min-width: 0; font-size: clamp(1rem, 2.4vw, 1.45rem); font-weight: 650; padding: 12px; }
+.reader-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 20px; padding: 10px 14px; background: var(--white); border: 1px solid var(--line); border-bottom: 0; border-radius: 9px 9px 0 0; }
+.reader-tools strong { margin-right: auto; font-size: .9rem; }
+.score-scroll { overflow-x: auto; }
+@media print { .site-header, .reader-tools { display: none; } .score-scroll { overflow: visible; } }

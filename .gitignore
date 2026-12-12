@@ -9,3 +9,6 @@ playwright-report/
 test-results/
 .env
 *.pyc
+
+/viewer/account
+/viewer/site/
