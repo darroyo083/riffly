@@ -8,6 +8,7 @@ from pathlib import Path
 from .fingering import finger_notes
 from .music import Detection, FingeringSettings, Score, Track, default_fingering
 from .providers import MuScriptor, ProviderError, RemoteProviders
+from .register import lead_positions
 from .tuning import estimate_tuning
 
 MAX_SECONDS = 600
@@ -70,7 +71,13 @@ def notes_for_job(events: list[Detection], job: dict) -> list[Detection]:
 
 def arrange_score(events: list[Detection], bpm: int, settings: FingeringSettings) -> Score:
     arrangement = finger_notes(events, settings, onset_group=min(0.018, 60 / bpm / 20))
-    return Score(bpm=bpm, notes=arrangement.notes, fingering=settings,
+    protected = frozenset(
+        (event.start, event.pitch) for event in events
+        if any(h and 1 <= h[0] <= len(settings.tuning) and settings.tuning[h[0] - 1] + h[1] == event.pitch
+               for h in (event.position_hint, event.eb_hint, event.d_hint))
+    )
+    notes = lead_positions(arrangement.notes, settings, protected)
+    return Score(bpm=bpm, notes=notes, fingering=settings,
                  unplaced_notes=arrangement.unplaced_notes, unplaced_techniques=arrangement.unplaced_techniques,
                  out_of_range_notes=arrangement.out_of_range_notes)
 

@@ -208,3 +208,30 @@ Se midieron las dos últimas partituras de Glorius disponibles en el historial l
 Para repetir la medición usa `python -m benchmarks.playability archivo.json` con el objeto score. Los saltos rápidos se cuentan entre ataques individuales separados como máximo 180 ms, agrupando inicios dentro de 35 ms. El salto de traste excluye cuerdas al aire. Son indicadores de esfuerzo, no una valoración de la fidelidad al original. En 6915 notas anotadas de control dentro del límite de 24 trastes, la revisión cambió dos posiciones. La versión revisada es opcional, porque incluso un salto grande puede ser intencionado.
 
 Las pruebas de navegador de practice.spec.ts y review.spec.ts se ejecutaron con cada canción local. Se comprobó la reproducción, las tres vistas, la vuelta al original, los anchos de 320, 390 y 1440 píxeles y el recuento de ataques en los seis archivos Guitar Pro y seis MIDI. No se verificó la interpretación física con un guitarrista.
+
+## Biblioteca y digitación de registro agudo
+
+La biblioteca es la pantalla inicial si hay canciones. Las favoritas se guardan en el navegador y son independientes para cada origen. En local se puede iniciar una transcripción con el botón superior o con la ruta `/#new`. El visor privado solo sirve la biblioteca publicada y los recursos estáticos. Los enlaces a compases siguen usando la clave de la canción, incluso al cambiar de posición una nota.
+
+En trabajos existentes elige **Tablatura → Digitación revisada** para comparar con la mezcla editable. La previsualización no guarda cambios. El visor utiliza las versiones revisadas publicadas. Para las nuevas transcripciones, la fase de colocación protege además los ataques con indicios de posición válidos en la afinación elegida.
+
+En guitarra eléctrica, modos Auto y Solo, una segunda búsqueda por programación dinámica revisa líneas de al menos cinco ataques con tres alturas que alcanzan la primera cuerda y al menos dos posiciones en sus trastes 0 a 6. Estima la región de la mano a partir de hasta ocho notas por lado y compara posiciones equivalentes, con un coste por cambiar la propuesta anterior, saltos y cruces rápidos. Conserva acordes, pedales recurrentes y enlaces de técnicas. Los trastes 10 a 15 son el intervalo del centro preferido para candidatos en estas frases y no un límite del diapasón. Es una heurística de ejecución. No identifica al intérprete ni mide el timbre de cada cuerda.
+
+### Validación del 13 de diciembre de 2026
+
+Se comparó la revisión anterior de movimiento con la misma revisión seguida de la nueva búsqueda. La comparación empareja una sola vez cada nota de igual altura a un máximo de 50 ms, por proximidad temporal. Un acierto exige cuerda y traste correctos. La columna aguda comprende las alturas entre la primera cuerda al aire y seis semitonos por encima. Se validó que no cambian altura, tiempos, confianza, técnicas ni viabilidad de las notas simultáneas. La detección y su F1 permanecen iguales.
+
+| Entrada | Aciertos antes → después / emparejadas | Registro agudo | Posiciones cambiadas |
+|---|---:|---:|---:|
+| Anotaciones de diez grabaciones | 887 → 893 / 1468 | 152 → 155 / 388 | 6 |
+| Dettato | 353 → 353 / 620 | 73 → 73 / 192 | 0 |
+| MuScriptor Medium guitarra | 193 → 210 / 486 | 58 → 65 / 140 | 29 |
+| YourMT3+ | 197 → 212 / 506 | 32 → 39 / 151 | 18 |
+| TabCNN | 193 → 198 / 401 | 20 → 24 / 111 | 20 |
+| Combinación routed-confirmed | 251 → 251 / 580 | 41 → 41 / 170 | 0 |
+
+Las capturas de detectores se reutilizaron sobre las mismas cuatro grabaciones Guitar-TECHS P3 01, 06, 10 y 12. La primera fila añade EGSet12 02, 04, 06, 08, 10 y 12. En estas seis muestras, las detecciones guardadas tampoco cambiaron (335/481). Los ajustes iniciales usaron las muestras impares de EGSet12 y P3 02, 05 y 09. La validación se repitió después de corregir una regresión en una prueba de extremos de frase. Las ganancias se concentran en P3 10 y 12. Las filas comparten grabaciones y sus denominadores difieren. Estos resultados no permiten generalizar una mejora a todos los estilos ni comparar directamente la calidad de detección de los modelos.
+
+Para repetir la medición usa `python -m benchmarks.register_compare archivo.reference.json ...` con las anotaciones. Añade `--detector medium-guitar` u otro sufijo de captura para evaluar los eventos del archivo adyacente correspondiente. Los datos y pesos quedan fuera de Git.
+
+En Fuerza Oculta cambiaron 42 de 2004 posiciones frente a la revisión anterior. De las 23 que salieron de los trastes 0 a 6 de la primera cuerda, 12 pasaron a la segunda y 11 a la tercera. En Renacer cambiaron 11 de 3710. Las dos canciones carecen de anotaciones verificadas de cuerda y traste. Estos recuentos miden cambios, no aciertos.

@@ -3,6 +3,7 @@
 from itertools import product
 
 from .fingering import LINKS, candidate_positions, physically_playable
+from .register import lead_positions
 from .music import FingeringSettings, Note
 
 
@@ -41,6 +42,10 @@ def movement(a, b, dt):
 
 
 def review_positions(notes: list[Note], settings: FingeringSettings) -> list[Note]:
+    return lead_positions(review_motion(notes, settings), settings)
+
+
+def review_motion(notes: list[Note], settings: FingeringSettings) -> list[Note]:
     """Keep the original fingering as a candidate at every step of the search."""
     if settings.instrument == "bass" or settings.mode not in ("auto", "solo"):
         return notes
