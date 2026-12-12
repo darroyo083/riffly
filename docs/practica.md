@@ -104,3 +104,22 @@ En Auto y Solo, el motor favorece la cuerda al aire para ese patrón y deja espa
 - Fuerza Oculta completa, 5 min 24 s. Con Mi bemol estimado se asignaron 1999 de 2028 detecciones frente a 1949 en estándar. Coincidieron 1945 ataques por instante y altura, entraron 54 y quedaron fuera 4 antes asignados. En el compás 106 se conservaron los 16 ataques y los nueve Si♭3 pasaron a la segunda cuerda al aire. Sin una referencia anotada, la mayor cobertura no demuestra mayor precisión.
 - En 47 grabaciones de control no hubo cambios de afinación. Al digitar 5371 notas de referencia de GuitarSet y Guitar-TECHS, ambas versiones asignaron 5358 y acertaron 3775 posiciones exactas, incluidas 296 al aire.
 - Ejecuta `python -m benchmarks.tuning_compare` con las capturas locales de audio, Dettato y referencias en `.lab`. Los pasajes controlados reutilizan ataques de GuitarSet y simulan la transposición por remuestreo con alturas conocidas. Se acertaron 12 de 12 casos de desarrollo y 5 de 6 en dos fuentes reservadas para validación. En la fuente 330, Re se estimó como estándar. Se rechazaron 12 cambios falsos al desplazar las etiquetas sin modificar el audio. Esta prueba evalúa la inferencia de afinación por separado. Faltan grabaciones de guitarras realmente reafinadas con posiciones verificadas para medir la mejora global.
+
+## Posiciones en frases repetidas
+
+En Auto y Solo, si TabCNN no aporta posición para una nota, Riffly busca dos ataques distintos de la misma altura con una posición coincidente. Consulta hasta 24 eventos a cada lado dentro de la frase y a menos de tres segundos. Una discrepancia válida anula la sugerencia. La afinación debe permitir esa posición y la sugerencia tiene un peso limitado. No se propaga a otras notas como observación directa. Se excluyen el bajo, las técnicas anotadas y las notas pedal identificadas.
+
+En el desarrollo se comparó también favorecer la zona central de los trastes cercanos. Con las 21 tomas de holdout y ms-independent, esa variante combinada con una sola observación cercana bajó de 1455 a 1448 aciertos. La opción de una sola observación sin zona mejoró el total pero perdió 21 posiciones en una toma. Se eligieron dos observaciones y un peso máximo de uno para reducir el efecto de errores aislados.
+
+Para reproducir la comparación final, ejecuta `python -m benchmarks.repeated_positions` con las predicciones locales de Dettato y TabCNN. El control desactiva únicamente la nueva preferencia. Se usaron 35 grabaciones para comparar variantes. Se reservaron para esta iteración 12 de confirmation y 5 adicionales de practice-holdout, descartando guitarset-222 repetida. Son datos ya empleados en otras pruebas del proyecto.
+
+| Métrica agregada en las 17 grabaciones | Anterior | Actual |
+| --- | ---: | ---: |
+| Ataques de referencia | 2500 | 2500 |
+| Notas escritas | 2400 | 2400 |
+| Aciertos de altura e inicio | 1979 | 1978 |
+| Aciertos de cuerda y traste | 1568 | 1590 |
+| F1 de tablatura | 64,00 % | 64,90 % |
+| F1 de notas | 80,78 % | 80,73 % |
+
+Seis tomas ganaron posiciones correctas, una perdió cuatro y diez empataron. La búsqueda puede cambiar qué notas se quedan sin posición. El detector de alturas sigue siendo el mismo. Al repetir la digitación sobre las detecciones completas de Fuerza Oculta y Renacer en Mi bemol no cambiaron las posiciones. Las pistas de posición en estándar que no producen la altura correcta con la afinación estimada se descartan.

@@ -118,6 +118,30 @@ def phrases(events: list[Detection]):
         yield begin, len(events)
 
 
+def repeated_position(events: list[Detection], index: int, begin: int, end: int,
+                      candidates: tuple[Location, ...]) -> Location | None:
+    """Use only original observations within this phrase, never inferred hints."""
+    event = events[index]
+    if event.position_hint or event.techniques or event.bend:
+        return None
+    observed = None
+    last_vote = None
+    votes = 0
+    for other in events[max(begin, index - 24):min(end, index + 25)]:
+        if other.pitch != event.pitch or not .04 <= abs(other.start - event.start) < 3:
+            continue
+        hint = other.position_hint
+        if not hint or hint not in candidates or other.techniques or other.bend:
+            continue
+        if observed and hint != observed:
+            return None
+        observed = hint
+        if last_vote is None or other.start - last_vote >= .04:
+            votes += 1
+            last_vote = other.start
+    return observed if votes >= 2 else None
+
+
 def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                  beam_width: int = 8, use_harmony: bool = True,
                  onset_group: float = ONSET_GROUP, release_tolerance: float = RELEASE_TOLERANCE,
@@ -143,6 +167,10 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
             previous_end = max(previous_end, event.end)
             hint_weight = min(evidence_weight, POLYPHONIC_EVIDENCE_WEIGHT) if polyphonic else evidence_weight
             evidence = event.position_hint
+            if (not evidence and index not in pedals and settings.instrument != "bass"
+                    and settings.mode in ("auto", "solo")):
+                evidence = repeated_position(ordered, index, begin, end, positions[event.pitch])
+                hint_weight = min(1.0, hint_weight)
             if evidence and (not 1 <= evidence[0] <= len(tuning) or tuning[evidence[0] - 1] + evidence[1] != event.pitch):
                 evidence = None
             new_group = event.start - group_start > onset_group
