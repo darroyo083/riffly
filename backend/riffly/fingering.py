@@ -4,6 +4,7 @@ from typing import NamedTuple
 
 from .harmony import conventional_grip, infer_scale, scale_window
 from .music import Detection, FingeringSettings, Note, Technique
+from .tuning import open_pedals
 
 Location = tuple[int, int]
 LINKS = frozenset({"slide", "legato_slide", "hammer_on", "pull_off"})
@@ -124,6 +125,8 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
     ordered = sorted(events, key=lambda event: (event.start, -event.confidence, event.pitch))
     tuning = settings.tuning
     weights = WEIGHTS[settings.mode]
+    pedals, reserved = (open_pedals(ordered, tuning) if settings.instrument != "bass"
+                        and settings.mode in ("auto", "solo") else (set(), {}))
     song_scale = infer_scale(ordered) if use_harmony else frozenset()
     positions = {pitch: candidate_positions(pitch, tuning) for pitch in {event.pitch for event in ordered}}
     decisions: list[tuple[int, Location, tuple[int, ...]]] = []
@@ -183,6 +186,10 @@ def finger_notes(events: list[Detection], settings: FingeringSettings, *,
                         preference -= hint_weight
                     if fret == 0:
                         preference += weights.open_string + (1.7 if event.bend else 0)
+                        if index in pedals:
+                            preference -= 3
+                    elif reserved.get(index) == string:
+                        preference += 2.5
                     if fret > 12 and settings.instrument == "acoustic":
                         preference += 0.29 * (fret - 12)
                     transition = 0.0

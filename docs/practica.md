@@ -92,3 +92,15 @@ Entre los ataques emparejados, la exactitud de cuerda y traste subió de 78,32 %
 ## Comprobación local
 
 Desde `frontend`, ejecuta `npx playwright test notation.spec.ts practice.spec.ts`. Para probar la interfaz con una grabación real, configura `RIFFLY_TEST_URL=http://localhost:8087` y `RIFFLY_PRACTICE_TRACK` con un título del historial. La prueba comprueba zoom, clic para iniciar desde una nota, atajos, foco en formularios, pantalla completa, editor oculto y seguimiento. Guarda capturas a 1440 y 390 píxeles, y a 320 píxeles con zoom al 165 %. El conjunto de Python se ejecuta con `python -m pytest -q backend/tests`.
+
+## Afinación estimada y notas pedal
+
+Las nuevas transcripciones locales con guitarra aislada comparan la afinación estándar con Mi bemol y Re estándar. El motor busca notas graves repartidas por la grabación y una nota corta que se repita entre distintas notas más agudas. Comprueba los armónicos pares e impares en el audio de ambas zonas. Si la evidencia resulta ambigua, conserva la afinación estándar. No identifica todas las afinaciones alternativas, cejillas ni la cuerda física con certeza. La contaminación de otra guitarra o del bajo puede inducir errores.
+
+En Auto y Solo, el motor favorece la cuerda al aire para ese patrón y deja espacio a la melodía. Excluye del patrón los ataques simultáneos, las técnicas anotadas y los solapamientos largos. La preferencia conserva la altura. Puedes corregir la afinación y regenerar la digitación sin repetir la transcripción.
+
+### Evaluación
+
+- Fuerza Oculta completa, 5 min 24 s. Con Mi bemol estimado se asignaron 1999 de 2028 detecciones frente a 1949 en estándar. Coincidieron 1945 ataques por instante y altura, entraron 54 y quedaron fuera 4 antes asignados. En el compás 106 se conservaron los 16 ataques y los nueve Si♭3 pasaron a la segunda cuerda al aire. Sin una referencia anotada, la mayor cobertura no demuestra mayor precisión.
+- En 47 grabaciones de control no hubo cambios de afinación. Al digitar 5371 notas de referencia de GuitarSet y Guitar-TECHS, ambas versiones asignaron 5358 y acertaron 3775 posiciones exactas, incluidas 296 al aire.
+- Ejecuta `python -m benchmarks.tuning_compare` con las capturas locales de audio, Dettato y referencias en `.lab`. Los pasajes controlados reutilizan ataques de GuitarSet y simulan la transposición por remuestreo con alturas conocidas. Se acertaron 12 de 12 casos de desarrollo y 5 de 6 en dos fuentes reservadas para validación. En la fuente 330, Re se estimó como estándar. Se rechazaron 12 cambios falsos al desplazar las etiquetas sin modificar el audio. Esta prueba evalúa la inferencia de afinación por separado. Faltan grabaciones de guitarras realmente reafinadas con posiciones verificadas para medir la mejora global.

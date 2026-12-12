@@ -8,6 +8,7 @@ from pathlib import Path
 from .fingering import finger_notes
 from .music import Detection, FingeringSettings, Score, Track, default_fingering
 from .providers import MuScriptor, ProviderError, RemoteProviders
+from .tuning import estimate_tuning
 
 MAX_SECONDS = 600
 LOGGER = logging.getLogger(__name__)
@@ -201,7 +202,8 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
                                                   precision=precision, review=review, progress=report)
                     if not take.notes:
                         break
-                    draft = arrange_score(take.notes, job["bpm"] or result.bpm or 120, default_fingering(job["track"]))
+                    settings = estimate_tuning(take.notes, path, default_fingering(job["track"]))
+                    draft = arrange_score(take.notes, job["bpm"] or result.bpm or 120, settings)
                     if not draft.notes:
                         break
                     parts.append(draft.model_dump())
@@ -235,9 +237,17 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
         message = (f"El consenso omitió {removed} ataques de la mezcla. Para recuperarlos, regenera la "
                    "digitación con «Detección original».")
         warning = f"{warning} {message}" if warning else message
+    settings = default_fingering(job["track"])
+    if local_stem is not None and local_transcriber:
+        estimated = estimate_tuning(result.notes, transcription_audio, settings)
+        if estimated != settings:
+            name = "Mi bemol" if estimated.tuning[-1] == 39 else "Re estándar"
+            message = (f"Afinación estimada por los graves y las notas pedal: {name}. "
+                       "Puedes cambiarla y regenerar la digitación sin transcribir de nuevo.")
+            warning = f"{warning} {message}" if warning else message
+            settings = estimated
     progress("arranging", warning=warning)
-    score = arrange_score(notes_for_job(result.notes, job), job["bpm"] or result.bpm or 120,
-                          default_fingering(job["track"]))
+    score = arrange_score(notes_for_job(result.notes, job), job["bpm"] or result.bpm or 120, settings)
     label = "Dettato + YourMT3+ + TabCNN · local" if precision else transcriber.name
     if review:
         label += " · " + ("Consenso estricto" if review == "strict" else f"MuScriptor {review.title()}")

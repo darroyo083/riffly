@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlphaTabApi, NotationElement, TabRhythmMode } from '@coderline/alphatab';
 import { Guitar } from '@phosphor-icons/react';
-import { type Draft, type Track, timecode } from './model';
+import { type Draft, type Track, timecode, tuningPresets } from './model';
 import { parseParts, parseScore } from './notation';
 import './styles.css';
 import './viewer.css';
@@ -16,6 +16,13 @@ interface Song {
   duration: number;
   score: Draft;
   parts: Draft[];
+}
+
+function tuningName(draft: Draft) {
+  const settings = draft.fingering;
+  if (!settings) return '';
+  const presets = tuningPresets[settings.instrument === 'bass' ? 'bass' : 'guitar'];
+  return presets.find(p => p.pitches.join() === settings.tuning.join())?.name ?? 'Personalizada';
 }
 
 // Keep practice links stable when the private library is reordered.
@@ -140,7 +147,7 @@ function Library({ songs }: { songs: Song[] }) {
     <main className="score-page">
       <label className="library">Mis tablaturas
         <select value={index} onChange={e => setIndex(Number(e.target.value))}>
-          {songs.map((s, i) => <option key={i} value={i}>{s.title} · {s.score.notes.length} notas</option>)}
+          {songs.map((s, i) => <option key={i} value={i}>{s.title} · {tuningName(s.score)} · {s.score.notes.length} notas</option>)}
         </select>
       </label>
       <Sheet key={index} song={songs[index]} />

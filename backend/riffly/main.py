@@ -289,6 +289,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         identity = ["youtube", origin["video_id"], origin["start"], origin["end"], track, separate, bpm or None, provider_key]
         if model:
             identity.append(model)
+            if local_transcriber and track != "bass":
+                identity.append("pedal-tuning-v1")
         if profile != "stable":
             identity.append(profile)
         return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()

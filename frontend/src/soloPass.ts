@@ -13,6 +13,11 @@ export interface SoloPass {
 function trace(groups: Group[], tuning: number[]): Step[] {
   const frets = groups.flat().map(n => n.fret).filter(Boolean).sort((a,b) => a-b);
   const center = frets[Math.floor(frets.length / 2)] ?? 0;
+  // Keep the underlying arranger's open-string pedal in practice mode.
+  const opens = new Map<number, number>();
+  for (const n of groups.flat()) {
+    if (!n.fret) opens.set(n.string, (opens.get(n.string) ?? 0) + 1);
+  }
   let frontier: Step[] = [];
   for (const [index, group] of groups.entries()) {
     const next: Step[] = [];
@@ -22,7 +27,10 @@ function trace(groups: Group[], tuning: number[]): Step[] {
         const string = i + 1;
         const fret = pitch - open;
         if (fret < 0 || fret > 24) return;
+        if (string !== source.string && !source.fret && (opens.get(source.string) ?? 0) >= 4) return;
+        const occupiesPedal = fret > 0 && (opens.get(string) ?? 0) >= 4 && source.string !== string;
         const position = (string === source.string ? 0 : .65) +
+          (occupiesPedal ? 4 : 0) +
           (fret ? .14 * Math.abs(fret - center) : center > 5 ? 1 : 0);
         let best: Step | undefined;
         const home = Math.max(1, fret - 2);

@@ -50,3 +50,11 @@ test('does not turn a single rapid repeated pitch into a chord',()=>{
   const repeats=line.map((n,i)=>({...n,start:i*.03,end:i*.03+.029,fret:9}));
   assert.deepEqual(soloPass(draft(repeats)).draft.notes,repeats);
 });
+
+test('keeps a repeated open pedal free under an upper melody',()=>{
+  const notes=[0,5,0,0,8,0,0,7,0,7,0,0,10,0,8,8].map((v,i)=>({
+    start:i*.1,end:i*.1+.09,string:v===0?2:1,fret:v===0?0:v-5,bend:0
+  }));
+  const result=soloPass(draft(notes));
+  assert.deepEqual(result.draft.notes.map(n=>[n.string,n.fret]),notes.map(n=>[n.string,n.fret]));
+});

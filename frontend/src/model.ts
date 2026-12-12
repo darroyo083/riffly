@@ -62,6 +62,7 @@ export const tuningPresets = {
     { name: 'Drop D', pitches: [64, 59, 55, 50, 45, 38] },
     { name: 'Drop C', pitches: [62, 57, 53, 48, 43, 36] },
     { name: 'Mi bemol', pitches: [63, 58, 54, 49, 44, 39] },
+    { name: 'Re estándar', pitches: [62, 57, 53, 48, 43, 38] },
     { name: 'DADGAD', pitches: [62, 57, 55, 50, 45, 38] },
     { name: 'Sol abierto', pitches: [62, 59, 55, 50, 43, 38] },
   ],
