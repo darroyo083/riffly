@@ -13,6 +13,27 @@ from .music import Detection
 from .providers import ProviderError, Transcription, pitch_range
 
 
+def run_worker(command, status_path, report, errors, timeout, env=None):
+    status_path.unlink(missing_ok=True)
+    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors, env=env) as process:
+        started = time.monotonic()
+        previous = ""
+        try:
+            while process.poll() is None:
+                if time.monotonic() - started > timeout:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                if status_path.is_file():
+                    status = status_path.read_text(encoding="utf-8")
+                    if status and status != previous:
+                        report(status)
+                        previous = status
+                time.sleep(.35)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    return process.returncode
+
+
 class LocalDettato:
     def __init__(self, inference_lock, models_dir=None):
         self.lock = inference_lock
@@ -20,7 +41,7 @@ class LocalDettato:
         self.tabcnn = path if path and path.is_file() else None
         self.name = "Dettato + TabCNN · local" if self.tabcnn else "Dettato · GPU local"
 
-    def transcribe(self, audio, track, duration, *, tempo_audio=None, progress=None, precision=False):
+    def transcribe(self, audio, track, duration, *, tempo_audio=None, progress=None, precision=False, review=""):
         result_path = audio.parent / ".dettato.json"
         status_path = result_path.with_suffix(".progress")
         status_path.unlink(missing_ok=True)
@@ -28,38 +49,48 @@ class LocalDettato:
                    str(duration), str(self.tabcnn) if self.tabcnn else ""]
         try:
             with self.lock, TemporaryFile() as errors:
-                with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors) as process:
-                    started = time.monotonic()
-                    previous = ""
-                    try:
-                        while process.poll() is None:
-                            if time.monotonic() - started > 600:
-                                raise subprocess.TimeoutExpired(command, 600)
-                            if progress is not None and status_path.is_file():
-                                status = status_path.read_text(encoding="utf-8")
-                                if status != previous and status in DETTATO_STAGES:
-                                    progress(*DETTATO_STAGES[status])
-                                    previous = status
-                            time.sleep(0.35)
-                    finally:
-                        if process.poll() is None:
-                            process.kill()
-                if process.returncode:
+                checking = review in ("medium", "large")
+                scale = .42 if checking else .75 if precision else 1
+
+                def stage(status):
+                    if progress and status in DETTATO_STAGES:
+                        fraction, text = DETTATO_STAGES[status]
+                        progress(fraction * scale, text)
+
+                code = run_worker(command, status_path, stage, errors, 600)
+                if code:
                     errors.seek(0, 2)
                     errors.seek(max(0, errors.tell() - 3500))
                     logging.getLogger(__name__).error("Dettato failed: %s", errors.read().decode(errors="replace"))
                     raise ProviderError("Falló el transcriptor local Dettato. Revisa CUDA y los pesos instalados.")
                 if precision:
                     if progress:
-                        progress(.92, "YourMT3+ · contrastando ataques con Dettato y TabCNN")
+                        progress(.42 if checking else .75, "YourMT3+ · contrastando ataques con Dettato y TabCNN")
                     env = dict(os.environ, MT3_CHECKPOINT_DIR="/opt/mt3/checkpoints",
                                PYTHONPATH="/opt/mt3/mt3-infer:/opt/mt3/mt3-deps", HF_HUB_OFFLINE="1")
                     run = subprocess.run([sys.executable, "-m", "riffly.ensemble", str(audio),
-                                          str(result_path), str(duration)], env=env, timeout=1800)
+                                          str(result_path), str(duration), review], env=env, timeout=1800)
                     if run.returncode:
                         raise ProviderError("Falló YourMT3+ local. Revisa los pesos y las dependencias de CUDA.")
+                    if checking:
+                        if progress:
+                            progress(.6, f"Cargando MuScriptor {review.title()} en la GPU")
+
+                        def update(status):
+                            if progress and status.isdigit():
+                                percent = min(100, int(status))
+                                progress(.65 + .35 * percent / 100, f"MuScriptor {review.title()} · {percent} %")
+
+                        command = [sys.executable, "-m", "riffly.local_muscriptor", str(audio),
+                                   str(result_path), str(duration), review, str(self.tabcnn.parent)]
+                        env = {k: v for k, v in os.environ.items() if not k.startswith("RIFFLY_")
+                               and k not in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")}
+                        env.update(HF_HUB_OFFLINE="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
+                        if run_worker(command, status_path, update, errors, 3600, env):
+                            raise ProviderError("Falló la verificación local de MuScriptor. Comprueba los pesos y CUDA.")
             data = json.loads(result_path.read_text(encoding="utf-8"))
-            return Transcription([Detection.model_validate(row) for row in data["notes"]], data["bpm"])
+            original = [Detection.model_validate(row) for row in data.get("original_notes", [])]
+            return Transcription([Detection.model_validate(row) for row in data["notes"]], data["bpm"], original or None)
         except subprocess.TimeoutExpired as error:
             raise ProviderError("El transcriptor local agotó el tiempo de espera al procesar la pista.") from error
         except (OSError, ValueError, KeyError) as error:

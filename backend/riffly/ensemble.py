@@ -18,7 +18,24 @@ def combine(current, candidate, evidence):
     return sorted(candidate + extras, key=lambda n: n["start"])
 
 
-def run(audio, path, duration):
+def consensus_indices(notes, *sources):
+    return {i for source in sources for i, _ in match_attacks(notes, source)}
+
+
+def apply_consensus(data, extra=None):
+    original = data["notes"]
+    keep = set(data.pop("supported"))
+    if extra:
+        keep.update(consensus_indices(original, extra))
+    evidence = data.pop("tab")
+    filtered = [{k: v for k, v in n.items() if k != "position_hint"}
+                for i, n in enumerate(original) if i in keep]
+    if filtered and len(filtered) < len(original):
+        data["original_notes"] = original
+        data["notes"] = add_position_evidence(filtered, evidence)
+
+
+def run(audio, path, duration, review=""):
     import librosa
     import torch
     import pretty_midi
@@ -39,12 +56,18 @@ def run(audio, path, duration):
     evidence = data.pop("tab")
     for note in data["notes"]:
         note.pop("position_hint", None)
+    baseline = data["notes"]
     notes = combine(data["notes"], candidate, evidence)
     if len(notes) > 18000:
         raise ValueError("Too many notes")
     data["notes"] = add_position_evidence(notes, evidence)
+    if review:
+        data["supported"] = sorted(consensus_indices(notes, baseline, evidence))
+        data["tab"] = evidence
+        if review == "strict":
+            apply_consensus(data)
     path.write_text(json.dumps(data))
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], Path(sys.argv[2]), float(sys.argv[3]))
+    run(sys.argv[1], Path(sys.argv[2]), float(sys.argv[3]), *sys.argv[4:])

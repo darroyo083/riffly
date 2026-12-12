@@ -15,6 +15,7 @@ interface Capabilities {
   isolated_stems: ('guitar' | 'bass')[];
   local_models: IsolationModel[];
   precision_ready?: boolean;
+  muscriptor_sizes?: string[];
   local_transcriber?: string | null;
 }
 
@@ -25,6 +26,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const [track, setTrack] = useState<Track>('guitar');
   const [separate, setSeparate] = useState(false);
   const [precision, setPrecision] = useState(false);
+  const [review, setReview] = useState('');
   const [multi, setMulti] = useState(false);
   const [pickedModel, setPickedModel] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
@@ -38,7 +40,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const defaultModel = models[0]?.id ?? '';
   const isolation = pickedModel === '' || models.some(model => model.id === pickedModel) ? pickedModel ?? '' : defaultModel;
   const experimental = isolation && track !== 'bass' && capabilities?.local_transcriber;
-  const profile = !experimental ? 'stable' : precision ? (multi ? 'both' : 'precision') : multi ? 'multi' : 'stable';
+  const mode = !experimental ? 'stable' : precision ? (multi ? 'both' : 'precision') : multi ? 'multi' : 'stable';
+  const profile = experimental && precision && review ? mode + '-' + review : mode;
   const remoteIsolation = !isolation && canSeparate && separate;
 
   useEffect(() => {
@@ -141,6 +144,15 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
         <label className="check"><input type="checkbox" checked={precision} disabled={!capabilities?.precision_ready}
           onChange={event => setPrecision(event.target.checked)} />Máxima precisión · Experimental</label>
         <small>{capabilities?.precision_ready ? 'Dettato + YourMT3+ + TabCNN. Puede tardar varios minutos y perder ataques rápidos.' : 'Faltan los modelos locales de YourMT3+ o TabCNN.'}</small>
+        {precision && <label>Verificación de ataques
+          <select value={review} onChange={event => setReview(event.target.value)}>
+            <option value="">Conservar todos los ataques</option>
+            <option value="strict">Consenso estricto · sin modelo adicional</option>
+            {capabilities?.muscriptor_sizes?.map(size =>
+              <option key={size} value={size}>Consenso con MuScriptor {size === 'medium' ? 'Medium' : 'Large'} · GPU local</option>)}
+          </select>
+        </label>}
+        {precision && review && <small>Exige una segunda detección. Puede omitir notas reales. La mezcla original se puede recuperar al regenerar la digitación.</small>}
         <label className="check"><input type="checkbox" checked={multi}
           onChange={event => setMulti(event.target.checked)} />Separación multipista de guitarras · Experimental</label>
         <small>Busca dos posiciones estéreo persistentes. Si son ambiguas, conserva la mezcla.</small>

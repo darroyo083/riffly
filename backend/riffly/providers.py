@@ -43,6 +43,7 @@ class ProviderError(Exception):
 class Transcription:
     notes: list[Detection]
     bpm: int | None
+    original_notes: list[Detection] | None = None
 
 
 class Transcriber(Protocol):

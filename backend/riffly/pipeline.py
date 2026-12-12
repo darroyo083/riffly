@@ -176,13 +176,13 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
                                             if warning else providers.transcription)
         progress("detecting", detail=transcriber.name, warning=warning)
         transcription_audio = input_audio if local_stem else target or input_audio
-        profile = job.get("profile", "stable")
+        profile, _, review = job.get("profile", "stable").partition("-")
         precision = profile in ("precision", "both")
         multi = profile in ("multi", "both")
         if local_transcriber:
             result = transcriber.transcribe(
                 transcription_audio, job["track"], duration, tempo_audio=original,
-                **({"precision": True} if precision else {}),
+                **({"precision": True, "review": review} if precision else {}),
                 progress=lambda fraction, detail: progress("detecting", detail=detail, fraction=fraction / 3 if multi else fraction),
             )
             if multi:
@@ -198,7 +198,7 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
                         progress("detecting", fraction=(i+1+value)/3, detail=f"Guitarra {i+1} · {detail}")
 
                     take = transcriber.transcribe(path, job["track"], duration, tempo_audio=original,
-                                                  precision=precision, progress=report)
+                                                  precision=precision, review=review, progress=report)
                     if not take.notes:
                         break
                     draft = arrange_score(take.notes, job["bpm"] or result.bpm or 120, default_fingering(job["track"]))
@@ -229,8 +229,16 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
         raise AudioError(str(error)) from error
     finally:
         compact.unlink(missing_ok=True)
+    original_notes = getattr(result, "original_notes", None)
+    if original_notes:
+        removed = len(original_notes) - len(result.notes)
+        message = (f"El consenso omitió {removed} ataques de la mezcla. Para recuperarlos, regenera la "
+                   "digitación con «Detección original».")
+        warning = f"{warning} {message}" if warning else message
     progress("arranging", warning=warning)
     score = arrange_score(notes_for_job(result.notes, job), job["bpm"] or result.bpm or 120,
                           default_fingering(job["track"]))
     label = "Dettato + YourMT3+ + TabCNN · local" if precision else transcriber.name
-    return duration, score, warning, result.notes, isolated_by, label
+    if review:
+        label += " · " + ("Consenso estricto" if review == "strict" else f"MuScriptor {review.title()}")
+    return duration, score, warning, original_notes or result.notes, isolated_by, label

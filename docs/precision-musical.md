@@ -72,7 +72,7 @@ BS-RoFormer mejoró la cifra de tablatura frente a la mezcla, aunque bajó el F1
 - En Guitar-TECHS, el clasificador de cinco técnicas pasó de un F1 macro de **0,31** con MFCC a **0,60** al añadir trayectoria tonal y envolvente. F1 por técnica en P2, bend **0,66**, vibrato **0,65**, palm mute **0,60**, armónicos **0,73** y armónicos artificiales **0,37**. El resultado clasifica ventanas con etiquetas de grabación. Aún falta medir la detección de técnicas en notas individuales dentro de una canción, especialmente las transiciones de hammer-on, pull-off y slide.
 - TART aporta una arquitectura de clasificación de técnicas y asignación del mástil. EG-Solo aporta MIDI con nueve técnicas y referencias de audio. No se reusaron audios de YouTube de ese conjunto en este experimento. [TART](https://arxiv.org/abs/2609.11904) · [EG-Solo](https://bryanyu1997.github.io/EG-Solo_demo/) · [FretNet](https://github.com/cwitkowitz/guitar-transcription-continuous)
 - Para ajustar un detector de ataques y finales por cuerda, los datos útiles incluyen pistas reales con articulaciones y ataques alineados, junto con timbres eléctricos amplificados. Un buen núcleo de desarrollo es GuitarSet, Guitar-TECHS y EGSet12. GAPS amplía la guitarra clásica. GOAT aporta grabaciones directas eléctricas junto con tablaturas. Conviene reservar intérpretes y grabaciones enteras antes de ajustar y medir eventos de nota, además de fotogramas. [GAPS](https://zenodo.org/records/17152440) · [GOAT](https://arxiv.org/abs/2509.22655)
-- MuScriptor publica código de inferencia local. Sus pesos requieren autenticación y aceptación de las condiciones en Hugging Face. No se obtuvo acceso durante esta ejecución y no se incluyen cifras suyas en las tablas nuevas. [Instrucciones y condiciones de MuScriptor](https://github.com/muscriptor/muscriptor#huggingface-login-required)
+- MuScriptor publica código de inferencia local. Sus pesos requieren autenticación y aceptación de las condiciones en Hugging Face. La primera evaluación se hizo sin acceso. La comparación posterior con pesos autorizados aparece al final. [Instrucciones y condiciones de MuScriptor](https://github.com/muscriptor/muscriptor#huggingface-login-required)
 
 ## Repetir las mediciones
 
@@ -105,3 +105,101 @@ Los directorios locales de YourMT3+ se montan en modo de lectura al iniciar Comp
 La prueba del combinador reprodujo los ataques, alturas y finales de las 12 capturas de confirmación. En Edge, el enlace de Carefree entre 2 y 14 s reutilizó audio local, completó ambos perfiles en 90 s con 105 notas y conservó la mezcla. Una segunda petición de YouTube entre 31 y 43 s completó el perfil multipista en 64,75 s. El tiempo incluye carga de modelos y no permite extrapolar linealmente a una canción completa.
 
 MuScriptor requiere iniciar sesión en Hugging Face y aceptar CC BY-NC 4.0 en la página de cada tamaño. El autor indica concesión automática tras la aceptación. Se comprobó el indicador de acceso automático y una respuesta HTTP 401 al solicitar el fichero de pesos mediano sin credenciales. Para la descarga local se requiere una cuenta autorizada con acceso de lectura. [Instrucciones oficiales](https://github.com/muscriptor/muscriptor#huggingface-login-required) · [Pesos medianos](https://huggingface.co/MuScriptor/muscriptor-medium)
+
+## MuScriptor local en la RTX 4060 Laptop de 8 GB
+
+En **Máxima precisión → Verificación de ataques** se puede mantener la mezcla de detectores anterior, pedir consenso estricto o añadir Medium o Large. Archivo y YouTube comparten el perfil. El motor estable sigue disponible. El filtro afecta también a cada pista cuando la separación estéreo resulta viable. El borrador principal conserva las detecciones previas al filtro. Para revisarlas, elige **Notas de partida → Detección original → Regenerar digitación** antes de guardar. La regeneración sustituye las ediciones de la vista previa.
+
+### Instalación privada
+
+Con la sesión de Hugging Face ya abierta en el equipo y las condiciones de ambos repositorios aceptadas, descarga únicamente los ficheros de inferencia desde la raíz de Riffly.
+
+~~~sh
+hf download MuScriptor/muscriptor-medium config.json model.safetensors --local-dir .lab/isolation/models/muscriptor-medium
+hf download MuScriptor/muscriptor-large config.json model.safetensors --local-dir .lab/isolation/models/muscriptor-large
+docker compose -f compose.yaml -f compose.isolation.yaml -f compose.isolation.gpu.yaml up -d --build
+~~~
+
+Reutiliza el nombre de proyecto Compose de tu instalación para conservar su volumen. Se requieren los modelos locales del perfil de precisión descritos arriba. Docker monta los pesos en lectura. No necesita las credenciales de Hugging Face ni su caché personal. Las pruebas de captura se ejecutaron con la red de Docker deshabilitada. La descarga de vídeos sí necesita red. Los pesos quedan fuera de Git y de la imagen. Consulta las condiciones CC BY-NC 4.0 de [Medium](https://huggingface.co/MuScriptor/muscriptor-medium) y [Large](https://huggingface.co/MuScriptor/muscriptor-large) y el [código de inferencia](https://github.com/muscriptor/muscriptor).
+
+Se verificaron los SHA-256 de los pesos descargados.
+
+| Modelo | Bytes | SHA-256 |
+|---|---:|---|
+| Medium | 1228144472 | ac80adbdf85d87231735fd948af7013441c0afced316c4e9067fd5d8a7fb97ec |
+| Large | 5465642136 | ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397 |
+
+La imagen CUDA instala MuScriptor 0.4.0. Cada motor se ejecuta en serie en un proceso separado. Se lee el checkpoint en CPU para evitar duplicar en VRAM los pesos en precisión completa durante la carga. La inferencia utiliza FP16 con las excepciones internas del paquete. Hay que volver a comprobar este adaptador al actualizar la biblioteca.
+
+### Selección y evaluación
+
+El motor anterior usa YourMT3+ si devuelve al menos el 70 % del recuento de Dettato y reincorpora ataques de Dettato respaldados por TabCNN. Por debajo de ese umbral conserva Dettato. El consenso estricto pide coincidencia con Dettato o TabCNN. Medium y Large ofrecen una fuente adicional de confirmación. Se empareja una sola vez cada ataque de la misma altura a ±50 ms por fuente. Se conserva la secuencia previa si el filtro vaciaría la pista. No se suprimen octavas por su intervalo.
+
+En el piloto de 12 grabaciones y 2256 notas, el F1 de notas y tablatura pasó de 82,27 / 66,86 a 82,88 / 68,54 con Medium automático y a 82,96 / 68,66 restringiendo Medium a tres clases de guitarra. El consenso estricto dio 81,76 / 67,10. Se validó la variante automática para evitar depender de la clasificación del timbre.
+
+Evaluación aparte con 1020 notas de ocho interpretaciones completas de GuitarSet (222, 249, 287, 333) y Guitar-TECHS DI (P3 03, 04, 07, 08). Son grabaciones diferentes del piloto. Pueden coincidir intérpretes y material de preentrenamiento. Se aplicó la misma digitación con indicios de posición de TabCNN. El F1 bruto se calcula antes de digitar. Las otras columnas miden la tablatura escrita, con F1 agregado en porcentaje.
+
+| Fuente | F1 bruto | F1 notas | F1 tablatura | Falsos positivos |
+|---|---:|---:|---:|---:|
+| Dettato | 81,22 | 81,07 | 64,40 | 186 |
+| TabCNN | 45,33 | 45,35 | 32,14 | 794 |
+| YourMT3+ | 79,16 | 79,09 | 61,14 | 125 |
+| Medium | 69,59 | 69,59 | 53,77 | 348 |
+| Large | 67,08 | 67,08 | 51,81 | 373 |
+| Máxima precisión anterior | 82,02 | 82,04 | 66,23 | 159 |
+| Consenso estricto | 82,71 | 82,73 | 67,63 | 121 |
+| Consenso con Medium | 82,53 | 82,55 | 67,45 | 131 |
+| Consenso con Large | 82,59 | 82,62 | 67,28 | 128 |
+| Consenso con ambos | 82,50 | 82,53 | 67,14 | 133 |
+| Votación Dettato, Medium y Large | 77,43 | 77,97 | 64,19 | 193 |
+
+El consenso estricto subió el F1 de tablatura de 78,28 a 79,59 en GuitarSet y de 54,20 a 55,86 en Guitar-TECHS. En este último, ambos tamaños por separado alcanzaron 55,95 como verificadores. El estricto redujo los falsos positivos en 38 pero perdió 15 aciertos de 820. Las notas rápidas pasaron de 161 a 156 de 250 y los arpegios de 267 a 264 de 328. Se mantuvieron 14 de 26 repeticiones y 14 de 26 acordes completos. Por eso se conserva la opción sin filtro por defecto. Ocho grabaciones resultan insuficientes para declarar un ganador universal o una mejora en técnicas expresivas.
+
+### Canciones completas sobre las pistas aisladas
+
+| Tema | Duración | Medium, segundos y ataques | Large, segundos y ataques | Escritas / sin posición |
+|---|---:|---:|---:|---:|
+| Fuerza Oculta | 5:24 | 58,68 / 1880 | 133,39 / 1858 | 1949 / 79 |
+| Renacer | 6:20 | 109,55 / 3344 | 230,41 / 3020 | 3367 / 440 |
+
+Son tiempos de inferencia de MuScriptor con el modelo cargado. La carga en frío medida fue de 15,4 y 123,28 s. Los máximos de memoria asignada por PyTorch durante inferencia fueron 878 y 3374 MiB, excluida la carga. En las ocho grabaciones de evaluación se midieron 35,22 y 82,33 s acumulados en caliente. Los tiempos dependen de la densidad musical y excluyen separación, otros detectores y digitación.
+
+Se reutilizaron detecciones de Dettato de las mismas pistas y se procesaron ambas canciones con TabCNN, YourMT3+ y ambos tamaños de MuScriptor. Los 725 y 1004 ataques de guitarra de YourMT3+ quedaron por debajo del umbral de cobertura frente a 2028 y 3807 de Dettato. En este caso el propio Dettato ya respalda toda la secuencia. Los tres filtros produjeron el mismo resultado. Se reimportaron los cuatro Guitar Pro conservando altura, cuerda y traste y se comprobó la cabecera MIDI. Sin anotaciones de referencia para esos temas no se puede medir su F1.
+
+También se ensayó exigir a Dettato confirmación de YourMT3+, TabCNN o MuScriptor cuando la cobertura de YourMT3+ era baja. En cuatro casos del piloto el F1 de notas con Medium pasó de 79,09 a 79,40. En la única toma independiente afectada (P3 08) cayó de 81,43 a 78,37 con Medium y a 77,47 con Large. Se descartó esta variante. Habría retirado 924 ataques de Renacer con Medium sin poder verificar cuántos eran válidos.
+
+### Guitarras simultáneas
+
+Se reutilizaron cuatro mezclas controladas de diez segundos con 424 notas de referencia, dos posiciones estéreo y anotaciones por intérprete. Se comparó cada mezcla con las dos pistas obtenidas por inversión de la matriz de panoramas estimados. Se emparejaron altura y ataque sin conocer el intérprete y después se comprobó su asignación. Los aciertos de pista se calculan sobre notas acertadas. Quedan fuera las notas omitidas y falsas. Estas mezclas son pruebas diagnósticas del [experimento multipista](guitarras-simultaneas.md), independientes de la tabla de ocho grabaciones.
+
+| Detector | F1 mezcla | F1 pistas separadas | Pista correcta entre aciertos |
+|---|---:|---:|---:|
+| Dettato | 78,31 | 80,68 | 329 / 332 |
+| Medium | 60,81 | 70,95 | 311 / 315 |
+| Large | 60,44 | 70,70 | 300 / 304 |
+| Votación Dettato + Medium + Large | 70,56 | 75,24 | 316 / 319 |
+| Votación Dettato + TabCNN + Medium | 75,20 | 79,90 | 317 / 320 |
+| Votación Dettato + TabCNN + Large | 75,20 | 80,30 | 316 / 320 |
+
+Incluso asignando cada clase de instrumento de MuScriptor a su intérprete mayoritario con las respuestas conocidas para cada mezcla, solo se atribuyeron 200 de 256 aciertos con Medium y 203 de 262 con Large. En el doblaje a la octava se obtuvieron 18/36 y 17/34. La etiqueta de timbre es insuficiente para separar personas. Se mantiene la decisión espacial anterior y se conserva la mezcla si no hay dos posiciones fiables. Estas pruebas no demuestran una solución para guitarras centradas. No se modificó el separador de audio.
+
+### Repetición de las pruebas
+
+Con el directorio de capturas montado con escritura en el contenedor CUDA y el código de benchmarks disponible como módulo, ejecuta por separado los dos tamaños. Cada captura conserva el tiempo y la memoria asignada por PyTorch. Usa una carpeta nueva si cambias los WAV, ya que el capturador reutiliza los JSON existentes.
+
+~~~sh
+python -m benchmarks.muscriptor_capture medium /capturas
+python -m benchmarks.muscriptor_capture large /capturas
+python -m benchmarks.muscriptor_capture medium /capturas --guitar-only
+~~~
+
+En el repositorio, cada WAV de evaluación necesita sus ficheros del mismo nombre base terminados en .reference.json, .dettato.json, .yourmt3.json y .tabcnn.json junto a las capturas anteriores. Para las pruebas de pares se emplean los archivos de players/inputs para Dettato y TabCNN y de ms-poly para MuScriptor (electric, mixed, drive y parallel12, cada uno en mix, inverse-0 e inverse-1).
+
+~~~sh
+python -m benchmarks.muscriptor_compare .lab/music-precision/ms-independent
+python -m benchmarks.muscriptor_players
+~~~
+
+### Verificación de la interfaz en Docker CUDA
+
+Con Edge y Playwright en localhost:8087 se seleccionaron los tres modos de verificación. Se completaron dos trabajos con Medium. El enlace de Carefree (2 a 14 s, audio en caché, perfil combinado) tardó 97,07 s y mantuvo la mezcla al detectar incertidumbre espacial. El editor pasó de 98 a 105 notas al recuperar la detección original. La subida de GuitarSet 222 con BS-RoFormer-SW tardó 120,86 s, con 264 notas escritas y una sin posición. La regeneración recuperó 279 escritas y una sin posición. Estas comprobaciones incluyen la cadena completa y son distintas de las capturas directas de detector. Large se comprobó en la imagen CUDA mediante el capturador y en la selección de la interfaz. No se midió un trabajo completo de Large desde el navegador.

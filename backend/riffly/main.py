@@ -20,6 +20,7 @@ from .jobs import Jobs
 from .isolation import Isolation
 from .fingering import LINKS, matching_link
 from .local_transcription import LocalDettato
+from . import local_muscriptor
 from .music import Detection, FingeringSettings, Score, Track, default_fingering
 from .pipeline import AudioError, arrange_score, notes_for_job, transcribe
 from .providers import RemoteProviders
@@ -44,7 +45,8 @@ class YouTubeLink(BaseModel):
     url: str = Field(max_length=2048)
 
 
-Profile = Literal["stable", "precision", "multi", "both"]
+Profile = Literal["stable", "precision", "multi", "both", "precision-strict", "both-strict",
+                  "precision-medium", "both-medium", "precision-large", "both-large"]
 
 
 class YouTubeRequest(YouTubeLink):
@@ -125,6 +127,15 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
                 if audio_duration is not None:
                     estimate_duration = audio_duration
                 transcribe_seconds = (12 + 0.18 * estimate_duration if detector else 12 + 0.35 * estimate_duration)
+                mode, _, review = job["profile"].partition("-")
+                if mode in ("precision", "both"):
+                    transcribe_seconds += 35 + .12 * estimate_duration
+                    if review == "medium":
+                        transcribe_seconds += 16 + .25 * estimate_duration
+                    elif review == "large":
+                        transcribe_seconds += 125 + .7 * estimate_duration
+                if mode in ("multi", "both"):
+                    transcribe_seconds *= 3
                 arrange_seconds = 2 + 0.025 * estimate_duration
                 work_progress = None
                 if stage == "detecting":
@@ -264,7 +275,10 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             return
         if not model or not local_transcriber or track == "bass":
             raise HTTPException(422, "Los perfiles experimentales requieren guitarra y aislamiento local CUDA.")
-        if profile in ("precision", "both") and not precision_ready():
+        mode, _, review = profile.partition("-")
+        if review in local_muscriptor.SIZES and not local_muscriptor.available(isolation.models_dir, review):
+            raise HTTPException(422, "Faltan los pesos locales de MuScriptor para este perfil.")
+        if mode in ("precision", "both") and not precision_ready():
             raise HTTPException(422, "Faltan los pesos locales de YourMT3+ o TabCNN.")
 
     def youtube_cache_key(origin: dict, track: Track, separate: bool, bpm: int | None, model=None, profile="stable") -> str:
@@ -293,6 +307,8 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             "isolated_stems": sorted({stem for provider in separators for stem in provider.stems}),
             "local_models": isolation.options(),
             "precision_ready": precision_ready(),
+            "muscriptor_sizes": [size for size in local_muscriptor.SIZES
+                                 if precision_ready() and local_muscriptor.available(isolation.models_dir, size)],
             "local_transcriber": local_transcriber.name if local_transcriber else None,
         }
 
@@ -445,7 +461,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
     def audio(job_id: UUID, source: str):
         job = get_job(job_id)
         stems = {"original": "audio.wav", "isolated": "bass.wav" if job["track"] == "bass" else "guitar.wav"}
-        if job["profile"] in ("multi", "both") and (jobs.root / str(job_id) / "parts.json").is_file():
+        if job["profile"].partition("-")[0] in ("multi", "both") and (jobs.root / str(job_id) / "parts.json").is_file():
             stems.update({f"part{i}": f"part{i}.wav" for i in range(2)})
         if job["status"] != "ready" or source not in stems or (source == "isolated" and not job["has_isolated"]):
             raise HTTPException(404, "La pista de audio no está disponible.")

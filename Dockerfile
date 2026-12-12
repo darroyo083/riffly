@@ -25,6 +25,9 @@ RUN if [ "$RIFFLY_LOCAL_RUNTIME" = onnxruntime-gpu ]; then \
       pip install --no-cache-dir --no-deps audio-separator==0.49.1 && \
       pip install --no-cache-dir beartype==0.18.5 einops==0.8.2 librosa==0.11.0 rotary-embedding-torch==0.6.1 dettato==2.0.1; \
     fi
+RUN if [ "$RIFFLY_LOCAL_RUNTIME" = onnxruntime-gpu ]; then \
+      pip install --no-cache-dir --no-deps muscriptor==0.4.0; \
+    fi
 COPY backend/riffly ./riffly
 COPY --from=frontend /app/frontend/dist ./web
 USER riffly
