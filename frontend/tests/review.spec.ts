@@ -15,6 +15,17 @@ test('practice arrangements preserve the editable take and export the selected v
   expect(res.ok()).toBeTruthy();
   const reviewed = await res.json();
   expect(await panel.locator('.workspace-meta').first().textContent()).toEqual(original);
+  if (await selector.locator('option[value=classic]').count()) {
+    const baseline = page.waitForResponse(r=>r.url().endsWith('/practice?timbre=false'));
+    await selector.selectOption('classic');
+    const prior = await (await baseline).json();
+    await expect(selector).toHaveValue('classic');
+    const attacks = (take: typeof prior) => take.notes.map((n: {start:number;end:number;string:number;fret:number}) =>
+      [n.start,n.end,take.fingering.tuning[n.string-1]+n.fret]);
+    expect(attacks(reviewed)).toEqual(attacks(prior));
+    await selector.selectOption('review');
+    await expect(selector).toHaveValue('review');
+  }
   for(const view of ['review','lower','upper']) {
     await selector.selectOption(view);
     await expect(selector).toHaveValue(view);

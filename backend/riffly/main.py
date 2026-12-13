@@ -439,7 +439,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
         raise HTTPException(409, "La tablatura cambió. Vuelve a abrirla antes de guardar.")
 
     @app.post("/api/jobs/{job_id}/practice", response_model=Score)
-    def practice(job_id: UUID, draft: Score):
+    def practice(job_id: UUID, draft: Score, timbre: bool = True):
         from .playability import review_positions
 
         job = get_job(job_id)
@@ -447,6 +447,11 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             raise HTTPException(409, "La transcripción todavía no está lista.")
         settings = validated_settings(job, draft)
         notes = review_positions(sorted(draft.notes, key=lambda n: n.start), settings)
+        stem = jobs.root / str(job_id) / "guitar.wav"
+        if timbre and job["has_isolated"] and stem.is_file():
+            from .timbre import refine
+            raw = jobs.detections(str(job_id))
+            notes = refine(notes, settings, stem, DETECTIONS.validate_json(raw) if raw else [])
         reviewed = draft.model_copy(update={"notes": notes, "fingering": settings})
         validated_settings(job, reviewed)
         return reviewed

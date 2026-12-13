@@ -235,3 +235,43 @@ Las capturas de detectores se reutilizaron sobre las mismas cuatro grabaciones G
 Para repetir la medición usa `python -m benchmarks.register_compare archivo.reference.json ...` con las anotaciones. Añade `--detector medium-guitar` u otro sufijo de captura para evaluar los eventos del archivo adyacente correspondiente. Los datos y pesos quedan fuera de Git.
 
 En Fuerza Oculta cambiaron 42 de 2004 posiciones frente a la revisión anterior. De las 23 que salieron de los trastes 0 a 6 de la primera cuerda, 12 pasaron a la segunda y 11 a la tercera. En Renacer cambiaron 11 de 3710. Las dos canciones carecen de anotaciones verificadas de cuerda y traste. Estos recuentos miden cambios, no aciertos.
+
+## Revisión por timbre
+
+En el estudio local, abre una guitarra eléctrica con audio aislado y selecciona **Tablatura → Revisada por timbre**. La opción **Revisión clásica** mantiene el cálculo anterior. Las líneas grave y aguda se calculan sobre la nueva revisión. La mezcla editable sigue disponible y el cambio de vista no sobrescribe la transcripción. La revisión usa el WAV de guitarra ya guardado. Sin aislamiento, con otra familia de instrumento o fuera de Auto y Solo, se conserva la revisión anterior.
+
+El endpoint local de práctica admite `?timbre=false` para reproducir la referencia clásica. El visor privado recibe únicamente las posiciones publicadas. El sonido en el visor sigue siendo sintetizado. Las ondas gráficas de la biblioteca se calculan con Bayer y canvas-dither a partir del título. No representan la forma de onda del audio.
+
+### Método
+
+Una regresión ridge local estima el traste a partir de 16 amplitudes armónicas relativas, medidas en ventanas de 60 a 145 ms, y 18 variables de contexto. Entre ellas están las digitaciones próximas, el registro, la polifonía y los indicios de TabCNN disponibles. La estimación guía una búsqueda de hasta 12 estados que conserva las cuerdas ocupadas, los enlaces entre notas, los bends y los pedales al aire. Las alternativas mantienen el tono y la duración. Se evitan cambios que introduzcan saltos de cinco o más trastes entre ataques rápidos o devuelvan una nota a los trastes 0 a 6 de la primera cuerda. Esta última preferencia es conservadora y puede dejar sin corregir una primera cuerda legítima. Cuando el detector propone una alternativa para una primera cuerda baja, se comprueba la zona de la mano antes y después.
+
+Se descartaron un desplazamiento fijo hacia los trastes altos, la aceptación indiscriminada de las posiciones del detector y una primera variante espectral que generaba más saltos. El ajuste final usa 34 coeficientes y regularización 200. No requiere GPU ni servicios externos. La respuesta depende del instrumento, de la pastilla, de la distorsión y de la calidad del aislamiento.
+
+### Medición frente a la revisión clásica
+
+Los coeficientes se ajustaron sobre 6026 observaciones emparejadas de distintas transcripciones y anotaciones de 21 grabaciones de [Guitar-TECHS](https://zenodo.org/records/14963133) y [EGSet12](https://zenodo.org/records/11406378). Cada canción puede aportar varias representaciones de las mismas notas. La evaluación reservó otras diez grabaciones para este ajuste. Se reutilizaron capturas locales de los detectores. Se repitió la evaluación tras introducir las protecciones de ejecución, por lo que la medición final es de validación. La afinación de referencia se mantiene fija. Se mide la posición entre las notas emparejadas por tono y ataque a 50 ms como máximo, sin modificar la detección.
+
+| Entrada | Conjunto | Cuerda y traste antes → ahora | Registro agudo antes → ahora |
+|---|---|---:|---:|
+| Notas anotadas | Guitar-TECHS P3 03, 04, 07, 08 | 363 → 438 / 543 | 75 → 117 / 157 |
+| Notas anotadas | EGSet12 02, 04, 06, 08, 10, 12 | 457 → 468 / 585 | 76 → 78 / 117 |
+| Dettato | Guitar-TECHS | 298 → 337 / 393 | 80 → 104 / 126 |
+| Dettato | EGSet12 | 426 → 421 / 514 | 75 → 75 / 100 |
+| YourMT3+ | Guitar-TECHS | 199 → 231 / 312 | 65 → 82 / 114 |
+| TabCNN | Guitar-TECHS | 91 → 105 / 208 | 27 → 34 / 66 |
+| MuScriptor Medium auto | Guitar-TECHS | 197 → 226 / 322 | 38 → 54 / 101 |
+| MuScriptor Large auto | Guitar-TECHS | 165 → 217 / 311 | 23 → 56 / 102 |
+
+El registro agudo comprende las alturas equivalentes a los trastes 0 a 6 de la primera cuerda. En total, con Dettato, el acierto pasa de 724 a 758 sobre 907. En ese registro concreto pasa de 155 a 179 sobre 226. En EGSet12 hay una regresión con Dettato que también aparece al transponer las mismas grabaciones uno y dos semitonos hacia abajo (372 → 368 / 487 y 336 → 332 / 453). Las versiones transpuestas no cuentan como canciones adicionales. La ganancia se concentra en Guitar-TECHS y en un solo intérprete de ese conjunto. No hay evidencia suficiente para afirmar significación estadística entre estilos o guitarristas. El F1 de notas permanece igual.
+
+Para reproducir el ajuste desde la raíz con las capturas guardadas, ejecutar `python -m benchmarks.timbre_compare --train .lab/music-precision`. Para evaluar, pasar como argumentos los archivos de referencia de las grabaciones reservadas en ms-independent y, por separado, los de EGSet12 terminados en -0.reference.json en validation3. Se necesitan el WAV y los JSON de cada detector, incluida la rejilla TabCNN. El script comprueba la viabilidad física y la conservación exacta de ataques, duraciones, alturas y técnicas. No utiliza los audios personales para ajustar los coeficientes.
+
+### Canciones completas en Docker
+
+| Canción | Notas | Posiciones cambiadas | Saltos rápidos ≥ 5 trastes | Recorrido rápido en trastes | Conflictos físicos |
+|---|---:|---:|---:|---:|---:|
+| Fuerza Oculta | 2004 | 115 | 4 → 4 | 272 → 282 | 0 |
+| Renacer | 3710 | 188 | 3 → 3 | 402 → 389 | 0 |
+
+La revisión completa desde el estudio local tardó aproximadamente 1,1 y 1,8 segundos respectivamente sobre las pistas ya aisladas. Son tiempos de revisión, excluyen la separación y la transcripción. En Fuerza Oculta salieron cuatro notas adicionales de la primera cuerda baja y en Renacer tres. Ninguna entró en esa región. Las canciones no tienen referencia oficial disponible para verificar la cuerda original.

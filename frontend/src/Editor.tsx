@@ -14,11 +14,13 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const [combined, setDraft] = useState(job.score);
   const [view, setView] = useState('combined');
   const [review, setReview] = useState<{ source: Draft; score: Draft } | null>(null);
+  const [classic,setClassic] = useState<{ source: Draft; score: Draft } | null>(null);
   const practice = view === 'review' || view === 'lower' || view === 'upper';
   const preview = useMemo(() => {
+    if (view === 'classic' && classic?.source === combined) return classic.score;
     if (!practice || !review || review.source !== combined) return null;
     return view === 'review' ? review.score : soloPass(review.score, view === 'upper' ? 'upper' : 'lower').draft;
-  }, [practice, review, combined, view]);
+  }, [practice, review, classic, combined, view]);
   const draft = preview ?? job.parts?.[Number(view)] ?? combined;
   const all = view === 'all' && job.parts;
   const readOnly = view !== 'combined';
@@ -43,20 +45,23 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const strings = (draft.fingering ?? defaultFingering(job.track)).tuning.length;
   const busy = saving || regenerating;
   const switchView = async (next: string) => {
-    if (['review', 'lower', 'upper'].includes(next) && review?.source !== combined) {
+    if (next === 'classic' ? classic?.source !== combined :
+        ['review', 'lower', 'upper'].includes(next) && review?.source !== combined) {
       setRegenerating(true);
       setError('');
       try {
-        const score = await request<Draft>(`/jobs/${job.id}/practice`, {
+        const score = await request<Draft>(`/jobs/${job.id}/practice${next === 'classic' ? '?timbre=false' : ''}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(combined),
         });
-        setReview({ source: combined, score });
+        if (next === 'classic') setClassic({source: combined, score});
+        else setReview({ source: combined, score });
       } catch (reason) { setError((reason as Error).message); return; }
       finally { setRegenerating(false); }
     }
     setEdit(null);
     setView(next);
   };
+  const hasTone = job.has_isolated && (combined.fingering ?? defaultFingering(job.track)).instrument === 'electric';
   const canReview = job.track !== 'bass' && ['auto', 'solo'].includes((combined.fingering ?? defaultFingering(job.track)).mode);
   const parsed = useMemo(() => {
     try { return { score: all ? parseParts(all, duration, title) : parseScore(draft, job.track, duration, title, notation), failed: false }; }
@@ -147,7 +152,7 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
       const link = document.createElement('a');
       link.href = url;
       const suffix = view === 'lower' ? ' · Línea grave' : view === 'upper' ? ' · Línea aguda' :
-        view === 'review' ? ' · Revisada' : '';
+        view === 'review' ? ' · Revisada' : view === 'classic' ? ' · Clásica' : '';
       link.download = `${title}${suffix}.${format}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -180,7 +185,8 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
         <select value={view} disabled={busy || Boolean(edit)} onChange={event => void switchView(event.target.value)} aria-label="Pista de tablatura">
           <option value="combined">Mezcla editable</option>
           {canReview && <>
-            <option value="review">Digitación revisada</option>
+            <option value="review">{hasTone ? 'Revisada por timbre' : 'Digitación revisada'}</option>
+            {hasTone && <option value="classic">Revisión clásica</option>}
             <option value="lower">Línea grave</option>
             <option value="upper">Línea aguda</option>
           </>}
@@ -221,7 +227,7 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
     </div>
     {job.warning && <p className="notice" role="status">{job.warning}</p>}
     {preview && <p className="notice" role="status">
-      {view === 'review' ? 'Se conservan todas las notas y sus tiempos.' :
+      {view === 'review' || view === 'classic' ? 'Se conservan todas las notas y sus tiempos.' :
         `Arreglo de práctica con ${combined.notes.length - preview.notes.length} notas omitidas. Puede combinar guitarras.`}
       {' '}La exportación usa esta vista. El audio y la mezcla editable se conservan.
     </p>}
