@@ -62,3 +62,21 @@ def test_spectrum_is_gain_invariant_and_feature_shape_matches_fit(tmp_path):
     x = vectors(old, GUITAR.tuning, [None] * len(old), p)
     assert x.shape == (len(old), len(WEIGHTS))
     assert np.isfinite(x).all()
+
+
+def test_isolated_open_can_follow_fretted_phrase_but_pedal_stays_open():
+    notes = [
+        Note(start=i * 0.1, end=i * 0.1 + 0.09, string=2, fret=6)
+        for i in range(10)
+    ]
+    notes[4] = notes[4].model_copy(update={"string": 1, "fret": 0})
+    targets = [6] * 10
+    targets[4] = 5
+    assert phrase_positions(notes, GUITAR, targets, contextual=False)[4] == notes[4]
+    new = phrase_positions(notes, GUITAR, targets)
+    assert new[4] == notes[4].model_copy(update={"string": 2, "fret": 5})
+    for i in (2, 6):
+        notes[i] = notes[i].model_copy(update={"string": 1, "fret": 0})
+        targets[i] = 5
+    revised = phrase_positions(notes, GUITAR, targets)
+    assert all(revised[i] == notes[i] for i in (2, 4, 6))

@@ -12,7 +12,7 @@ from backend.riffly.music import Detection, FingeringSettings, tuning_for
 from backend.riffly.phrasing import phrase_positions
 from backend.riffly.playability import review_positions
 from backend.riffly.tabcnn import add_position_evidence, match_attacks
-from backend.riffly.timbre import WEIGHTS, vectors
+from backend.riffly.timbre import BASE_WEIGHTS, WEIGHTS, vectors
 from benchmarks.fingering_compare import match
 
 TUNING = tuning_for("guitar")
@@ -95,9 +95,16 @@ def evaluate(files):
     totals = defaultdict(Counter)
     for file in files:
         for detector, ns, x, y, obs in recording(file):
+            before = phrase_positions(
+                ns,
+                SETTINGS,
+                x[:, : len(BASE_WEIGHTS)] @ BASE_WEIGHTS,
+                obs,
+                contextual=False,
+            )
             out = phrase_positions(ns, SETTINGS, x @ WEIGHTS, obs)
             active = []
-            for a, b, target in zip(ns, out, y, strict=True):
+            for a, b, target in zip(before, out, y, strict=True):
                 pitch = TUNING[a.string - 1] + a.fret
                 assert pitch == TUNING[b.string - 1] + b.fret
                 assert a.model_copy(update={"string": b.string, "fret": b.fret}) == b

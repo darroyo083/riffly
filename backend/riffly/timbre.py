@@ -73,7 +73,7 @@ def features(notes, tuning, observed, tones):
 
 # Ridge coefficients for the 18 context and 16 relative spectral features.
 # Reproduction and data attribution in docs/practica.md.
-WEIGHTS = (
+BASE_WEIGHTS = (
     1.106400548,
     0.630365585,
     1.257994261,
@@ -111,13 +111,187 @@ WEIGHTS = (
 )
 
 
+# Ridge fit on paired attacks. The feature order is shared with the benchmark.
+WEIGHTS = (
+    0.567563955,
+    0.522957848,
+    0.397394376,
+    -0.020404206,
+    0.356910443,
+    0.437068052,
+    0.639544351,
+    0.417473234,
+    -0.315691654,
+    0.357494205,
+    0.70901247,
+    0.015697309,
+    0.280777207,
+    -0.503608579,
+    0.237825378,
+    0.073398121,
+    0.704825636,
+    -0.217726942,
+    0.502309239,
+    -0.193900466,
+    -0.697775988,
+    0.049192564,
+    0.01858565,
+    0.622775096,
+    0.558479313,
+    0.214589919,
+    0.080446677,
+    0.014802391,
+    -0.026180938,
+    -0.379666473,
+    -0.099915528,
+    -0.133826581,
+    -0.251053504,
+    -0.27886137,
+    -0.208412709,
+    -0.391535123,
+    0.20027605,
+    0.240184836,
+    -0.171116476,
+    0.203321966,
+    0.559547989,
+    -0.041928566,
+    -0.574628581,
+    0.319362323,
+    0.783635381,
+    -0.537243852,
+    -0.4743842,
+    0.301889834,
+    0.295264255,
+    0.141633786,
+    -0.079046923,
+    -0.407404611,
+    -0.559930781,
+    -0.157234499,
+    0.045524906,
+    0.098198955,
+    -0.018017924,
+    0.03760867,
+    0.232095721,
+    0.297411283,
+    -0.223723795,
+    0.56056633,
+    -0.044825933,
+    -0.47228051,
+    0.106892853,
+    -0.11798826,
+    -0.354527884,
+    -0.083942862,
+    -0.132644757,
+    -0.413287664,
+    -0.356610557,
+    0.080020433,
+    0.308836081,
+    0.500445261,
+    0.441180394,
+    0.201890871,
+    0.315115933,
+    -0.246175689,
+    0.078371871,
+    -0.003096297,
+    -0.078898303,
+    -0.331531295,
+    -0.051827672,
+    0.187111056,
+    0.046922025,
+    -0.01419297,
+    0.072911429,
+    -0.091286658,
+    -0.043109228,
+    0.030859176,
+    0.301935818,
+    -0.173109196,
+    0.018059586,
+    -0.450976447,
+    0.000290239,
+    0.488768158,
+    0.033175345,
+    -0.025337901,
+    0.028510395,
+    -0.20841378,
+    -0.042851694,
+    0.158181272,
+    -0.080486501,
+    0.095867646,
+    0.107206788,
+    -0.047093766,
+    -0.030933467,
+    -0.043965873,
+    0.047511146,
+    -0.233558402,
+    0.602773612,
+    0.492909393,
+    0.053832169,
+    -0.330965113,
+    -0.314771299,
+    -0.646512269,
+    -0.137696063,
+    0.252031831,
+    0.317048838,
+    0.124653154,
+    -0.083413053,
+    -0.007392066,
+    -0.05843021,
+    -0.078021667,
+)
+
+
+def contextualize(x, notes, tuning):
+    """Compare timbre with this take and nearby repeats, without changing pitch."""
+    if not notes:
+        return np.empty((0, len(WEIGHTS)))
+    pitches = np.array([tuning[n.string - 1] + n.fret for n in notes])
+    harmonic = x[:, 18:34]
+    repeats = np.zeros_like(harmonic)
+    stats = np.zeros((len(notes), 10))
+    times = np.array([n.start for n in notes])
+    for k, n in enumerate(notes):
+        window = np.arange(max(0, k - 18), min(len(notes), k + 19))
+        nearby = window[abs(times[window] - n.start) < 5]
+        same = nearby[pitches[nearby] == pitches[k]]
+        repeats[k] = harmonic[same].mean(axis=0)
+        frets = x[nearby, 2] * 10
+        detected = x[nearby, 5][x[nearby, 11] > 0] * 10
+        local = pitches[nearby]
+        stats[k] = [
+            pitches[k] - np.median(local),
+            np.median(frets),
+            np.median(detected) if len(detected) else np.median(frets),
+            np.std(local),
+            np.std(frets),
+            np.std(detected) if len(detected) else 0,
+            np.mean(x[same, 2]) * 10,
+            np.std(x[same, 2]) * 10,
+            min(8, len(same)),
+            np.max(frets),
+        ]
+    # The spectral envelope depends on pitch, hand region and fret.
+    return np.column_stack(
+        (
+            x,
+            stats / 5,
+            repeats,
+            harmonic - harmonic.mean(axis=0),
+            harmonic * x[:, 1:2],
+            harmonic * x[:, 4:5],
+            harmonic * x[:, 2:3],
+        )
+    )
+
+
 def vectors(notes, tuning, hints, path):
     with sf.SoundFile(path) as audio:
         tones = [
             spectrum(audio, n.start, n.end, tuning[n.string - 1] + n.fret)
             for n in notes
         ]
-    return np.asarray(list(features(notes, tuning, hints, tones)))
+    return contextualize(
+        np.asarray(list(features(notes, tuning, hints, tones))), notes, tuning
+    )
 
 
 def refine(notes, settings, path, events):
@@ -141,6 +315,6 @@ def refine(notes, settings, path, events):
         x = vectors(notes, t, hints, path)
     except (OSError, sf.LibsndfileError):
         return notes
-    if not np.isfinite(x).all() or not x[:, 18:].any():
+    if not np.isfinite(x).all() or not x[:, 18:34].any():
         return notes
     return phrase_positions(notes, settings, x @ WEIGHTS, hints)

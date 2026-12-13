@@ -6,7 +6,12 @@ from .music import FingeringSettings, Note
 
 
 def phrase_positions(
-    notes: list[Note], settings: FingeringSettings, predictions, observed=None
+    notes: list[Note],
+    settings: FingeringSettings,
+    predictions,
+    observed=None,
+    *,
+    contextual=True,
 ) -> list[Note]:
     if (
         settings.instrument != "electric"
@@ -25,6 +30,13 @@ def phrase_positions(
             group = i
         elif i - group >= 3 or conventional_grip(t, tuple(sorted(loc[group : i + 1]))):
             lock.update(range(group, i + 1))
+        if not n.fret:
+            repeats = sum(
+                pitches[j] == pitches[i] and abs(notes[j].start - n.start) < 0.9
+                for j in range(max(0, i - 10), min(len(notes), i + 11))
+            )
+            if not contextual or repeats >= 3:
+                lock.add(i)
         if pending or n.techniques or n.bend:
             lock.add(i)
         pending.discard(n.string)
@@ -34,12 +46,29 @@ def phrase_positions(
     frontier = {((), None, 0): (0.0, None)}
     for k, n in enumerate(notes):
         options = {loc[k]: 0}
-        if k not in lock and n.fret and pitches[k] >= t[0] - 24:
+        if k not in lock and pitches[k] >= t[0] - 24:
             # A high melody can be played in multiple registers. Only override
             # the spectral target with independent support from both the detector
             # and the hand position on either side of the attack.
             target = predictions[k]
             hint = observed[k] if observed is not None else None
+            if (
+                contextual
+                and not hint
+                and n.string == 1
+                and 0 < n.fret <= 6
+                and observed is not None
+            ):
+                # Transfer a hand-position hint only when repeated attacks agree.
+                peers = [
+                    observed[j]
+                    for j in range(max(0, k - 16), min(len(notes), k + 17))
+                    if pitches[j] == pitches[k]
+                    and abs(n.start - notes[j].start) < 1.6
+                    and observed[j]
+                ]
+                if len(peers) >= 2 and all(h == peers[0] for h in peers):
+                    hint = peers[0]
             if hint and n.string == 1 and n.fret <= 6 and hint[0] > 1:
 
                 def supports(indices, fret=hint[1], onset=n.start):
@@ -57,9 +86,22 @@ def phrase_positions(
             for p in candidate_positions(pitches[k], t):
                 s, f = p
                 # Do not undo a settled upper-neck line by moving it to low frets on the first string.
-                if p != loc[k] and (not f or f > 20 or (s == 1 and f <= 6)):
+                if p != loc[k] and (f > 20 or (s == 1 and 0 < f <= 6)):
                     continue
                 gap = min(10, abs(f - target))
+                if f == 0 or n.fret == 0:
+                    if f == 0:
+                        if n.fret and (not contextual or s == 1 or (hint and hint[1])):
+                            continue
+                        # An open string uses no fretting finger. Its cost cannot be
+                        # measured as distance from the predicted hand position.
+                        gap = 3.0
+                        if hint and not hint[1]:
+                            gap -= 1
+                    elif hint and hint[1] == f:
+                        gap -= 1
+                    if p != loc[k]:
+                        gap += 1
                 options[p] = 0.55 * (p != loc[k]) + gap
         layer = {}
         dt = n.start - notes[k - 1].start if k else 1
@@ -97,6 +139,10 @@ def phrase_positions(
                     ) / (1 + 4 * dt)
                     if f and last[1] and dt <= 0.21:
                         move += 0.5 * abs(f - last[1])
+                    if contextual and dt <= 0.21:
+                        move += max(0, ds - 1) ** 2
+                        if f and last[1]:
+                            move += 0.7 * max(0, abs(f - last[1]) - 2)
                     if pitches[k] == pitches[k - 1] and ds:
                         move += 2
                 value = cost + penalty + move

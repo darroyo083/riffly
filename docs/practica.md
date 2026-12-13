@@ -275,3 +275,21 @@ Para reproducir el ajuste desde la raíz con las capturas guardadas, ejecutar `p
 | Renacer | 3710 | 188 | 3 → 3 | 402 → 389 | 0 |
 
 La revisión completa desde el estudio local tardó aproximadamente 1,1 y 1,8 segundos respectivamente sobre las pistas ya aisladas. Son tiempos de revisión, excluyen la separación y la transcripción. En Fuerza Oculta salieron cuatro notas adicionales de la primera cuerda baja y en Renacer tres. Ninguna entró en esa región. Las canciones no tienen referencia oficial disponible para verificar la cuerda original.
+
+### Revisión contextual de cuerda y traste
+
+En guitarra eléctrica con Auto o Solo, la revisión por timbre compara los armónicos de cada ataque con los de la grabación y los de la misma altura en los 18 ataques anteriores y posteriores a menos de cinco segundos. Usa 124 variables con el mismo conjunto de ajuste de 6026 observaciones. Una cuerda al aire aislada puede pasar a una posición pisada. Las repeticiones de pedal se protegen al encontrar al menos tres ataques de esa altura en el entorno de 900 ms. El buscador penaliza más los saltos de cuerda y traste en secuencias rápidas. Se mantienen los bloqueos por técnicas y las comprobaciones de notas sostenidas.
+
+La referencia de comparación es la revisión por timbre anterior de 34 variables, reproducible con el mismo comando de evaluación. Se comparan aciertos de cuerda y traste entre notas emparejadas por altura e inicio a 50 ms. Las cifras de agudos corresponden a MIDI 64–70, una franja ambigua entre la primera cuerda y posiciones superiores de las demás.
+
+| Entrada | Anterior | Contextual |
+|---|---:|---:|
+| Dettato, 12 escalas de P2 | 271/457 | 298/457 |
+| Dettato, 6 finales de EGSet12 y 5 tomas de P3 | 699/859 | 717/859 |
+| Dettato, total | 970/1316 (73,71 %) | 1015/1316 (77,13 %) |
+| Agudos de ese total | 224/329 (68,09 %) | 238/329 (72,34 %) |
+| Notas anotadas como entrada, mismas pruebas | 1187/1625 (73,05 %) | 1281/1625 (78,83 %) |
+
+Son 23 fragmentos fuera del ajuste de coeficientes. En [Guitar-TECHS](https://zenodo.org/records/14963133) se usaron 24 s de cada escala de P2 con micamp, repartiendo proporcionalmente el inicio desde cero hasta el último inicio posible en orden de archivo. El ajuste ya incluía acordes de P2. Cuatro capturas de P3 (03, 04, 07, 08) comparten interpretación con otra señal de validación. También se incluyó la 11. En [EGSet12](https://zenodo.org/records/11406378) se usó el tramo posterior a 16 s de los índices pares 02–12. Los fragmentos sirvieron para comparar variantes, por lo que queda pendiente una prueba ciega con otros intérpretes. En la validación previa, TabCNN solo bajó de 105 a 104 aciertos sobre 208 y MuScriptor Large automático bajó de 56 a 52 sobre 102 en agudos. El F1 de detección de notas queda intacto.
+
+Sobre los audios aislados de Fuerza Oculta y Renacer la revisión tardó 1,17 y 1,88 s. Cambiaron respectivamente 90/2004 y 106/3710 posiciones frente a la revisión anterior. Ningún conflicto físico según el comprobador. En Renacer los saltos rápidos grandes bajaron de 3 a 2 y los pares muy separados de 65 a 59, aunque el recorrido rápido aumentó de 389 a 402 trastes. En Fuerza Oculta ese recorrido bajó de 282 a 271. Sin anotación de referencia, estos cambios no permiten contar aciertos en las canciones.
