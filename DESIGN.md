@@ -1,6 +1,6 @@
 # Diseño de Riffly
 
-La identidad toma referencias de los carteles de conciertos y las fundas de discos. Una fotografía de escenario en negro y rojo identifica la selección de la biblioteca. Las ilustraciones sirven para reconocer grabaciones, son propias y no representan las portadas oficiales.
+La identidad toma referencias de los carteles de conciertos y las fundas de discos. Una trama Bayer de ondas en dos tintas identifica cada canción. El patrón depende del título y es estático.
 
 DM Sans para controles, títulos e información de canción. Barlow Condensed para el nombre destacado. Papel blanco neutro, texto tinta, rojo bermellón para selección y acciones principales. Los controles de reproducción se agrupan en una banda oscura. Las seis líneas y el cursor prevalecen sobre cualquier ornamento.
 

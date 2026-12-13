@@ -8,6 +8,6 @@ await build({
   build: { outDir, emptyOutDir: true, rollupOptions: { input: 'viewer.html' } },
 });
 await rename(outDir + '/viewer.html', outDir + '/index.html');
-for (const name of ['barlow-license.txt', 'dm-license.txt']) {
+for (const name of ['barlow-license.txt', 'dm-license.txt', 'dither-license.txt']) {
   await copyFile('public/' + name, outDir + '/' + name);
 }

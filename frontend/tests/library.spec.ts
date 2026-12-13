@@ -5,6 +5,11 @@ test('browse, save and find a song and open both import options', async ({page})
   test.skip(!song, 'Requires a populated local library');
   await page.setViewportSize({width: 320, height: 780});
   await page.goto('/');
+  const print = page.locator('.stage-print');
+  await expect(print).toBeVisible();
+  await expect.poll(()=>print.evaluate(node=>
+    (node as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,420,144).data.some(x=>x>0))).toBeTruthy();
+  expect(await page.locator('.collection img').count()).toBe(0);
   const search = page.getByRole('searchbox');
   await search.fill(song!);
   const rows = page.locator('.catalog .track');

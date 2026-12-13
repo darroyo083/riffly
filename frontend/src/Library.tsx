@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowDown, ArrowUp, CaretLeft, CaretRight, Clock, Guitar, Heart, LockSimple,
   MagnifyingGlass, MusicNotes, Play, Plus, SlidersHorizontal, Trash, Waveform } from '@phosphor-icons/react';
 import { stageNames, timecode, trackNames, type Stage, type Track } from './model';
+import { Print } from './Print';
 import './studio.css';
 
 export type RecordItem = {
@@ -22,11 +23,7 @@ export function describe(raw: string) {
 }
 
 export function Cover({name}: {name: string}) {
-  const title = describe(name).title;
-  const index = ['Fuerza Oculta', 'Follow the Road', 'Renacer', 'Clear Air'].indexOf(title);
-  const hash = [...title].reduce((a,c) => (31*a+c.charCodeAt(0))>>>0, 0);
-  return <span aria-hidden="true" className={'cover art'+(index < 0 ? hash%4 : index)}
-    style={index < 0 ? {filter:'hue-rotate('+(hash%360)+'deg)'} : undefined}/>;
+  return <Print title={describe(name).title}/>;
 }
 
 type HeaderProps = {
@@ -82,6 +79,7 @@ export function Library({items, favorites=false, create}: {items: RecordItem[]; 
   };
   return <div className="collection">
     {selected && <section className="stage" aria-label="Selección de la biblioteca">
+      <Print title={info.title} banner/>
       <div className="stage-copy">
         <p className="stage-label"><Waveform weight="bold"/> {favorites?'Favoritas':'En tu biblioteca'}</p>
         <h1 className={info.title.length>24?'long':''} title={info.title}>{info.title}</h1>
