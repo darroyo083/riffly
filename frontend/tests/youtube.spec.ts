@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 
-const official = 'https://youtu.be/TestVideo01';
+const official = process.env.RIFFLY_TEST_VIDEO_URL ?? '';
 
 test('pasting a real YouTube link imports an excerpt with playback and cached reuse', async ({ page }) => {
+  test.skip(!official, 'Set RIFFLY_TEST_VIDEO_URL to a permitted recording longer than 14 seconds.');
   await page.goto('/#new');
   await page.getByRole('button', { name: 'YouTube', exact: true }).click();
   await page.getByRole('textbox', { name: 'URL de YouTube' }).evaluate((input, url) => {
@@ -10,8 +11,7 @@ test('pasting a real YouTube link imports an excerpt with playback and cached re
     clipboardData.setData('text/plain', url);
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   }, official);
-  await expect(page.getByText('Carefree', { exact: true }).first()).toBeVisible({ timeout: 45_000 });
-  await expect(page.getByText(/YouTube · 3:2\d/)).toBeVisible();
+  await expect(page.getByText(/YouTube · \d+:\d{2}/).first()).toBeVisible({ timeout: 45_000 });
   await page.getByRole('combobox', { name: 'Parte a transcribir' }).selectOption('clip');
   await page.getByLabel('Inicio', { exact: true }).fill('0:02');
   await page.getByLabel('Final', { exact: true }).fill('0:14');
@@ -29,7 +29,7 @@ test('pasting a real YouTube link imports an excerpt with playback and cached re
   expect(await page.locator('audio').evaluate(audio => (audio as HTMLAudioElement).duration)).toBeCloseTo(12, 1);
   await expect(page.locator('.at-cursor-beat')).toBeVisible();
   const cached = await page.request.post('/api/youtube/jobs', {
-    data: { url: 'https://www.youtube.com/watch?v=TestVideo01', start: 2, end: 14,
+    data: { url: official, start: 2, end: 14,
       isolation_model: created.isolation_model },
   });
   expect(cached.ok()).toBeTruthy();
@@ -52,11 +52,12 @@ test('invalid YouTube URL leaves a manual upload route', async ({ page }) => {
 });
 
 test('a second YouTube video imports the full recording', async ({ request }) => {
-  const url = 'https://www.youtube.com/watch?v=TestVideo02';
+  const url = process.env.RIFFLY_TEST_FULL_VIDEO_URL;
+  test.skip(!url, 'Set RIFFLY_TEST_FULL_VIDEO_URL to a permitted full recording.');
   const lookup = await request.post('/api/youtube/resolve', { data: { url }, timeout: 45000 });
   expect(lookup.ok()).toBeTruthy();
   const video = await lookup.json();
-  expect(video.title).toMatch(/Clear Air/);
+  expect(video.title.trim().length).toBeGreaterThan(0);
   expect(video.duration).toBeGreaterThan(170);
   const response = await request.post('/api/youtube/jobs', { data: { url }, timeout: 45000 });
   expect(response.status()).toBe(202);

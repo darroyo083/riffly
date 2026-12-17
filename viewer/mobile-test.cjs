@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const production = process.argv.includes('--live');
 const folder = path.resolve(__dirname, '../.lab/viewer/dist');
-const origin = production ? 'https://viewer.example.org' : 'http://localhost:9009';
+const origin = production ? new URL(process.env.VIEWER_URL).origin : 'http://localhost:9009';
 
 async function test(engine, width) {
   const browser = await engine.launch();
   try {
     const p = await browser.newPage({viewport: {width, height: 844}, isMobile:true, hasTouch:true});
     if (production) {
+      assert(origin.startsWith('https://') && process.env.VIEWER_USER && process.env.VIEWER_PASSWORD_FILE);
       const password = fs.readFileSync(process.env.VIEWER_PASSWORD_FILE,'utf8');
       const authorization = 'Basic ' + Buffer.from(process.env.VIEWER_USER + ':' + password).toString('base64');
       await p.route('**/*', route => {

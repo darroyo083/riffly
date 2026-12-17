@@ -1,5 +1,5 @@
 # Refresh only rendered score data, using outbound SSH from the laptop.
-param([string]$Server = "viewer-server")
+param([Parameter(Mandatory)][string]$Server)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
