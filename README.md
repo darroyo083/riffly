@@ -12,7 +12,7 @@ Abre [Riffly](http://127.0.0.1:8000), selecciona un MP3 o WAV o pega un enlace d
 
 Con el perfil CUDA, pega un enlace de YouTube y pulsa **Crear tablatura**. Si están instalados sus pesos, Riffly selecciona BS-RoFormer-SW y usa Dettato para detectar notas. Becruily y HTDemucs CPU aparecen en el mismo selector. El editor permite alternar entre la mezcla y el WAV aislado sin perder el punto de reproducción. [Perfil local de calidad](docs/transcripcion.md)
 
-El repositorio de GitHub es privado. El código de Riffly tiene licencia MIT y el contenedor distribuye alphaTab y Bravura con sus avisos respectivos. Las condiciones de los modelos alojados, los archivos de audio y los servicios externos se aplican por separado. [Licencia de Riffly](LICENSE) · [Código y licencia de alphaTab](https://github.com/CoderLine/alphaTab) · [Bravura](https://github.com/steinbergmedia/bravura)
+El código de Riffly tiene licencia MIT y el contenedor distribuye alphaTab y Bravura con sus avisos respectivos. Las condiciones de los modelos alojados, los archivos de audio y los servicios externos se aplican por separado. [Licencia de Riffly](LICENSE) · [Código y licencia de alphaTab](https://github.com/CoderLine/alphaTab) · [Bravura](https://github.com/steinbergmedia/bravura)
 
 ## Arquitectura
 
