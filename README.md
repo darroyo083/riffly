@@ -10,7 +10,7 @@ docker compose up --build -d
 
 Abre [Riffly](http://127.0.0.1:8000), selecciona un MP3 o WAV o pega un enlace de YouTube, y elige el instrumento. Activa el aislamiento si quieres escuchar la pista separada. Puedes definir el tempo al subir el archivo o corregirlo al editar. Riffly admite hasta 100 MiB de entrada y 10 minutos por trabajo. El proveedor puede imponer un límite inferior. [Importación desde YouTube](docs/youtube.md)
 
-El repositorio de GitHub es privado. El código de Riffly tiene licencia MIT y el contenedor distribuye alphaTab y Bravura con sus avisos respectivos. Las condiciones de los modelos alojados, los archivos de audio y los servicios externos se aplican por separado. [Licencia de Riffly](LICENSE) · [Código y licencia de alphaTab](https://github.com/CoderLine/alphaTab) · [Bravura](https://github.com/steinbergmedia/bravura)
+El código de Riffly tiene licencia MIT y el contenedor distribuye alphaTab y Bravura con sus avisos respectivos. Las condiciones de los modelos alojados, los archivos de audio y los servicios externos se aplican por separado. [Licencia de Riffly](LICENSE) · [Código y licencia de alphaTab](https://github.com/CoderLine/alphaTab) · [Bravura](https://github.com/steinbergmedia/bravura)
 
 ## Arquitectura
 
