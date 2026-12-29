@@ -48,3 +48,33 @@ def test_44100_resample_preserves_annotated_time(tmp_path):
     info=sf.info(out/row['path']/'guitar1.wav')
     assert info.samplerate==22050 and abs(info.duration-2.)<.001
     assert row['note_counts']==[1,1]
+
+
+def test_retry_windows_transient_share_violation(monkeypatch):
+    from benchmarks.metal_training import multitrack_import_bundle as module
+    calls=[]
+    def move():
+        calls.append(True)
+        if len(calls)<3:
+            e=PermissionError('temporary sharing violation');e.winerror=32;raise e
+        return 'published'
+    monkeypatch.setattr(module.time,'sleep',lambda delay:None)
+    assert module.retry_windows_sharing(move)=='published'
+    assert len(calls)==3
+
+
+def test_retry_does_not_swallow_permission_failure(monkeypatch):
+    from benchmarks.metal_training import multitrack_import_bundle as module
+    monkeypatch.setattr(module.time,'sleep',lambda delay:None)
+    calls=[]
+    def move():
+        calls.append(True);e=PermissionError('persistent violation');e.winerror=5;raise e
+    with pytest.raises(PermissionError):module.retry_windows_sharing(move)
+    assert len(calls)==6
+
+
+def test_publisher_does_not_replace_existing_bundle(tmp_path):
+    from benchmarks.metal_training.multitrack_import_bundle import publish_directory
+    a=tmp_path/'a';b=tmp_path/'b';a.mkdir();b.mkdir();(b/'keep').write_text('existing')
+    with pytest.raises(ValueError,match='already exists'):publish_directory(a,b)
+    assert a.is_dir() and (b/'keep').read_text()=='existing'

@@ -7,7 +7,7 @@ this importer never guesses missing notes or adjusts timing to a model.
 A source group belongs to exactly one split. No network or original-file edits.
 """
 from pathlib import Path
-import argparse,hashlib,json,math,re,tempfile
+import argparse,hashlib,json,math,re,tempfile,time
 import numpy as np
 import soundfile as sf
 import pretty_midi
@@ -43,6 +43,24 @@ def labels(path,duration):
     if not notes or any(n['end']<=n['start'] for n in notes):
         raise ValueError(f'No valid guitar note events in {path.name}')
     return sorted(notes,key=lambda n:(n['start'],n['pitch'],n['end']))
+
+def retry_windows_sharing(operation):
+    """Retry only transient sharing/access violations; never ignore failures."""
+    for delay in (.05,.1,.2,.4,.8,None):
+        try:return operation()
+        except PermissionError as exc:
+            if delay is None or getattr(exc,'winerror',None) not in (5,32,33):raise
+            time.sleep(delay)
+
+
+def publish_directory(source,dest):
+    # Windows Defender/indexing can briefly hold newly created WAV handles.
+    # Do not replace an existing bundle, even if a retry becomes necessary.
+    def move():
+        if dest.exists():raise ValueError('The bundle already exists')
+        return source.rename(dest)
+    return retry_windows_sharing(move)
+
 
 def import_bundle(source,output,group,split):
     """Import without changing source paths, existing bundles or split assignments."""
@@ -94,11 +112,11 @@ def import_bundle(source,output,group,split):
         (p/'reference.json').write_text(json.dumps(reference),encoding='utf8')
         for i in (1,2):
             (p/f'guitar{i}.mid').write_bytes((source/f'guitar{i}.mid').read_bytes())
-        p.rename(dest)
+        publish_directory(p,dest)
     row={'id':uid,'path':dest.relative_to(output).as_posix(),'split':split,'group':group,
          'source_sha256':hashes,'duration':n/SR,'note_counts':[len(x) for x in refs]}
     data['bundles'].append(row)
-    pending=manifest.with_suffix('.tmp');pending.write_text(json.dumps(data,indent=2),encoding='utf8');pending.replace(manifest)
+    pending=manifest.with_suffix('.tmp');pending.write_text(json.dumps(data,indent=2),encoding='utf8');retry_windows_sharing(lambda:pending.replace(manifest))
     return row
 
 def main():
@@ -112,3 +130,4 @@ def main():
     print(json.dumps({k:row[k] for k in ('id','split','duration','note_counts')},indent=2))
 
 if __name__=='__main__':main()
+
