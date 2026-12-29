@@ -73,3 +73,10 @@ sin cambiar la referencia de guitarra. `multitrack_real_consistency.py`
 usa un manifiesto local privado de fuentes de entrenamiento y detecciones
 preexistentes con etiquetas parciales; no contiene identificadores concretos.
 Consulta [resultados y límites del perfil robusto](../../docs/metal-robust.md).
+
+## Investigación contextual y nuevos ejemplos eléctricos
+
+Consulta [corpus P1 y auditoría](../../docs/metal-p1-corpus.md) y
+[selección contextual de ataques](../../docs/metal-contextual-ranker.md).
+Los datos de entrenamiento se conservan fuera de Git; las pruebas excluyen
+el mismo intérprete antes de cargar las referencias diagnósticas.
