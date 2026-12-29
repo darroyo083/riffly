@@ -45,6 +45,8 @@ class Transcription:
     bpm: int | None
     original_notes: list[Detection] | None = None
     grid_vote: int = 0
+    model_report: str = ""
+    coverage_warning: str = ""
 
 
 class Transcriber(Protocol):
