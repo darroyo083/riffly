@@ -18,14 +18,17 @@ WEIGHT_NAME = 'metal-adapter-v1.pt'
 CONFIG_NAME = 'metal-adapter-v1.json'
 
 
-def bundle(model_dir):
+def bundle(model_dir, variant="standard"):
     if model_dir is None:
         return None
     directory = Path(model_dir)
-    weights = directory / WEIGHT_NAME
+    if variant not in ("standard", "robust"):
+        return None
+    weights = directory / ("metal-adapter-robust.pt" if variant == "robust" else WEIGHT_NAME)
     if not weights.is_file():
         return None
-    for version, filename in ((2, 'metal-adapter-v2.json'), (1, CONFIG_NAME)):
+    candidates = ((3, 'metal-adapter-robust.json'),) if variant == 'robust' else ((2, 'metal-adapter-v2.json'), (1, CONFIG_NAME))
+    for version, filename in candidates:
         config_path = directory / filename
         if not config_path.is_file():
             continue
@@ -38,9 +41,11 @@ def bundle(model_dir):
             threshold, active, prune, add = (float(config[k]) for k in ('threshold','active','prune','add'))
             if not (0 < threshold < 1 and 0 < active < 1 and
                     0 <= prune < (.7 if version == 2 else .5) and
-                    (.25 if version == 2 else .5) <= add <= 1.1):
+                    (.25 if version in (2, 3) else .5) <= add <= 1.1):
                 continue
             if version == 2 and config.get('shifts') != [-5, -2, 2, 5]:
+                continue
+            if version == 3 and config.get('variant') != 'robust':
                 continue
             return weights, config
         except (OSError, ValueError, TypeError, KeyError):
@@ -191,14 +196,14 @@ def infer(audio_path, weights, config):
     return decode(result,duration,float(config['threshold']),float(config['active'])),result
 
 
-def main(audio,baseline_path,model_dir):
-    found=bundle(model_dir)
+def main(audio,baseline_path,model_dir,variant="standard"):
+    found=bundle(model_dir,variant)
     if found is None:raise RuntimeError('Missing or invalid local adapter bundle')
     weights,config=found;path=Path(baseline_path);data=json.loads(path.read_text(encoding='utf-8'));base=data['notes']
     alternative,prob=infer(audio,weights,config)
     notes,report=merge_evidence(base,alternative,prob,float(config['prune']),float(config['add']))
     if not notes or len(notes)>18000:raise RuntimeError('Adapter produced an invalid note count')
-    data['original_notes']=base;data['notes']=notes;data['metal_report']={**report,'version':config['version']}
+    data['original_notes']=base;data['notes']=notes;data['metal_report']={**report,'version':config['version'],'variant':variant}
     pending=path.with_suffix('.metal.tmp');pending.write_text(json.dumps(data),encoding='utf-8');pending.replace(path)
 
 if __name__=='__main__':main(*sys.argv[1:])

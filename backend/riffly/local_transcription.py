@@ -126,7 +126,7 @@ def model_report(data, review):
 
         report = data["metal_report"]
 
-        models.append(f"Adaptador metal v{report.get('version', 1)} (experimental)")
+        models.append("Adaptador metal robusto (experimental)" if report.get("variant") == "robust" else f"Adaptador metal v{report.get('version', 1)} (experimental)")
 
         warning = (f"Adaptador metal: {report['added']} ataques añadidos y {report['removed']} omitidos. "
 
@@ -167,6 +167,11 @@ class LocalDettato:
     @property
     def metal_ready(self):
         return self.metal_version is not None
+
+    @property
+    def metal_robust_ready(self):
+        from .metal_adapter import bundle
+        return bundle(self.models_dir, "robust") is not None
 
     def transcribe(self, audio, track, duration, *, tempo_audio=None, progress=None, precision=False, review="", metal=False):
 
@@ -224,7 +229,7 @@ class LocalDettato:
 
                         run = subprocess.run([sys.executable, "-m", "riffly.metal_adapter", str(audio), str(result_path),
 
-                                              str(self.models_dir)], stdout=subprocess.DEVNULL, stderr=errors,
+                                              str(self.models_dir), "robust" if metal == "robust" else "standard"], stdout=subprocess.DEVNULL, stderr=errors,
 
                                              env=env, timeout=1200)
 

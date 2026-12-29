@@ -34,7 +34,7 @@ DEFAULT_API = "http://127.0.0.1:8087"
 
 TERMINAL = {"ready", "failed", "error"}
 
-PROFILES = ("stable", "metal", "precision", "multi", "both", "precision-balanced", "both-balanced",
+PROFILES = ("stable", "metal", "metal-robust", "precision", "multi", "both", "precision-balanced", "both-balanced",
 
             "precision-strict", "both-strict", "precision-medium", "both-medium", "precision-large", "both-large")
 

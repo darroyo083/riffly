@@ -61,3 +61,21 @@ def test_v2_bundle_validates_new_policy_and_falls_back_to_v1(tmp_path):
 def test_v2_model_report():
     label,warning=model_report({'metal_report':{'version':2,'added':4,'removed':2}},'')
     assert 'v2' in label and '4' in warning
+
+
+def test_robust_bundle_is_explicit_and_never_replaces_standard(tmp_path):
+    weights = tmp_path / 'metal-adapter-robust.pt'
+    weights.write_bytes(b'robust checkpoint fixture')
+    config = tmp_path / 'metal-adapter-robust.json'
+    d = dict(version=3, variant='robust', channels=368,
+             weights_sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
+             threshold=.25, active=.5, prune=.4, add=.45)
+    config.write_text(json.dumps(d))
+    assert bundle(tmp_path) is None
+    assert bundle(tmp_path, 'robust')[0] == weights
+    assert bundle(tmp_path, 'unknown') is None
+    label, warning = model_report({'metal_report': {'version': 3, 'variant': 'robust', 'added': 2, 'removed': 1}}, '')
+    assert 'robusto' in label and '2' in warning
+    d['variant'] = 'standard'
+    config.write_text(json.dumps(d))
+    assert bundle(tmp_path, 'robust') is None

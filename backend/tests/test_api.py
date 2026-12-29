@@ -323,3 +323,14 @@ def test_saved_low_register_diagnostic_is_read_only(tmp_path, monkeypatch):
         after=client.get(f"/api/jobs/{j['id']}").json()
         assert after["revision"]==job["revision"]
         assert after["score"]==score
+
+
+def test_robust_profile_requires_local_audio_and_checkpoint(tmp_path):
+    app = create_app(tmp_path, RemoteProviders(FixtureTranscriber(), FixtureSeparator()))
+    with TestClient(app) as client:
+        caps = client.get('/api/capabilities').json()
+        assert caps['metal_robust_ready'] is False
+        denied = client.post('/api/youtube/jobs', json={'url': 'https://youtu.be/AbCdEf_123-', 'profile': 'metal-robust'})
+        assert denied.status_code == 422 and 'archivo local' in denied.json()['detail']
+        denied = client.post('/api/jobs', data={'profile': 'metal-robust'}, files={'audio': ('fixture.wav', fixture_audio(), 'audio/wav')})
+        assert denied.status_code == 422
