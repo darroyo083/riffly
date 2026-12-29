@@ -87,3 +87,32 @@ intérprete sí permiten estudiar intermodulación y ataques rápidos, pero
 no sustituyen grabaciones de guitarra eléctrica a tempo real con todas las
 pistas anotadas. Se conserva el corpus para futuras adaptaciones de la
 cabeza de detección y se mantienen los perfiles activos sin cambios.
+
+## Ajuste neuronal directo de la cabeza residual
+
+`p1_residual_head.py` entrena una copia del perfil robusto, sin sustituir sus
+pesos. Las nuevas activaciones proceden de 24 ejercicios densos, seis
+mezclas realmente aisladas y seis fragmentos originales P1. Se suavizan
+solo las etiquetas temporales vecinas del MIDI debido a la latencia del
+pickup. El ajuste incluye 95.250 celdas nuevas, 136.000 de replay de
+entrenamiento anterior y 25.600 de validación anterior, sin artistas
+reservados en replay. El selectivo replay y una penalización de distilación
+limitan el olvido del modelo robusto congelado.
+
+La pérdida de validación anterior fue 0,34761; el mejor punto del ajuste
+fue 0,34696 (época 1 de 6). Se midió luego la candidata en las mismas 32
+vistas de validación nuevas (dos grabaciones reales y 30 controles). La
+mejor política fue prácticamente una identidad del perfil robusto en los
+controles: avance ponderado de **-0,191 puntos** contra el mejor perfil
+existente por categoría. Los artistas reales perdieron 0,192 y 0,656
+puntos. No se abrió la prueba, no se instaló ningún checkpoint en Riffly.
+
+El archivo privado `candidate.pt` queda guardado solo como experimento.
+`check_p1_residual_head.py` verifica etiquetas suaves y selección de ataques
+con dos fixtures sintéticos en el contenedor Linux. En conjunto, el nuevo
+corpus, el modelo contextual de árboles y el lineal, y el ajuste directo
+aportan un diagnóstico más completo, no un salto de F1 demostrado. La
+siguiente evidencia necesaria son nuevas grabaciones eléctricas de más
+intérpretes, con notas y ambas guitarras anotadas; los archivos de P2
+existentes en el proyecto incluyen audio pero no se localizaron MIDI de
+referencia asociados.
