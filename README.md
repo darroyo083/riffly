@@ -90,3 +90,17 @@ Para desarrollo sin Docker, usa Python 3.12, Node 24, FFmpeg y la instalación a
 La transcripción produce un borrador. Una misma altura se toca en diferentes cuerdas, las duraciones pueden alargarse, el tempo puede salir a la mitad y una pista aislada puede perder notas. Las opciones principal y rítmica aplican heurísticas sobre la guitarra. El editor permite añadir y exportar técnicas. La detección automática depende de las señales del proveedor. [Investigación y validación del MVP](docs/evaluacion.md)
 
 Si la separación remota falla, Riffly pasa automáticamente a MuScriptor con el audio original. El historial permite reintentar un trabajo fallido y eliminar el audio y la tablatura de trabajos terminados. [Proveedores, tiempos de espera y pruebas de recuperación](docs/recuperacion.md)
+
+## Edición local y trazabilidad
+
+Abre una canción y elige **Mezcla editable → Editar en tab**. Pulsa un traste para seleccionar su ataque, incluso si es la continuación ligada de una nota. Elige otra posición de la misma altura o usa **Eliminar nota** o Supr. La posición usa la afinación de la pista y los trastes 0–24. Se descartan cuerdas ocupadas y movimientos que romperían un ligado o slide. Para mover esas notas, edita antes la técnica en la lista. Eliminar el destino quita el enlace entrante.
+
+Deshacer y rehacer mantienen hasta 50 pasos en la sesión del editor. Usa Ctrl o Cmd + Z, con Mayús para rehacer, o Ctrl + Y. Guarda antes de salir. Al guardar cambios de notas, la tabla SQLite local manual_references registra la revisión, fecha, modelos disponibles y partituras anterior y posterior. Tras regenerar se compara contra el borrador regenerado. Los registros son referencias para revisión humana, sin entrenamiento automático ni envío al visor. Eliminar la canción desde Riffly elimina sus referencias de la base activa. Las copias de seguridad son independientes.
+
+El encabezado muestra el aislamiento y los transcriptores registrados. En las nuevas transcripciones se distingue YourMT3+ descartado de un consenso sin recorte. La cobertura compara el número de candidatos de guitarra de YourMT3+ con el de Dettato, con un mínimo del 70 %. No mide coincidencia de notas ni exactitud. MuScriptor puede ejecutarse como verificador aunque se conserve Dettato. El historial anterior conserva sus etiquetas originales y los datos ausentes se indican como tales.
+
+[Afinaciones Drop y avisos de registro](docs/tuning-register.md) · [Separación estéreo conservadora](docs/stereo-consensus.md)
+
+### CLI y servidor MCP local
+
+Gestiona trabajos y métricas desde terminal (`.\riffly.cmd`) o un cliente MCP stdio. Consulta [instalación, comandos y configuración](docs/cli-mcp.md). Los enlaces de vídeo sirven para localizar trabajos existentes o asociar un audio local aportado; no descargan música.
