@@ -94,3 +94,18 @@ Para reproducir el resultado de digitación sobre el borrador actual (en lugar d
 ### Perfil Metal adaptado (experimental)
 
 Después del entrenamiento local, si `capabilities` devuelve `metal_ready: true`, se puede usar `--profile metal` con un archivo local. También está disponible en MCP (`riffly_submit_file`, `profile: "metal"`) y en el formulario de archivo de audio de Riffly. Es opcional: el modo estable sigue siendo predeterminado. El editor permite recuperar la detección original si el resultado no convence.
+
+### Emparejamiento F1 exacto (29/12/2026)
+
+Los resultados nuevos de CLI y MCP incluyen `matching_algorithm: optimal-onset-v2`.
+El algoritmo encuentra el máximo número de coincidencias uno a uno por altura
+y tolerancia temporal y, entre esos emparejamientos, minimiza el error acumulado
+de inicio. Evita perder dos ataques cercanos porque uno de ellos se asignó
+primero al candidato más próximo. No modifica ninguna nota, ni utiliza
+la posición de cuerda/traste para decidir la coincidencia.
+
+`legacy_note_f1` y `legacy_tab_f1` conservan la comparación con los resultados
+históricos de emparejamiento voraz; `mean_onset_error_ms` mide el error de inicio
+de los ataques emparejados. Un aumento por el cambio de métrica no demuestra
+una mejora del detector. Las evaluaciones de entrenamiento anteriores conservan
+su función histórica y pueden reproducirse sin cambiar el criterio.

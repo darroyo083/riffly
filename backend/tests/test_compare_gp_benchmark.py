@@ -1,5 +1,5 @@
 import pytest
-from benchmarks.compare_gp import align, compare, merge_unisons, pair, reference_scope
+from benchmarks.compare_gp import align, compare, merge_unisons, pair, optimal_pair, reference_scope
 
 
 def note(pitch=52,start=0,string=4,fret=2,track=0):
@@ -40,3 +40,40 @@ def test_scope_does_not_flag_comparable_track_counts_or_hide_selection():
     tracks=[{"name":"Guitar A"},{"name":"Guitar B"}]
     assert not reference_scope([note()],[note()],tracks)["scope_unverified"]
     assert reference_scope([note()],[note()],tracks,selected_tracks=True)["scope_unverified"]
+
+def test_optimal_pair_recovers_two_rapid_attacks_that_greedy_misses():
+    ref = merge_unisons([note(start=0), note(start=.06)])
+    pred = [note(start=.04), note(start=.10)]
+    assert len(list(pair(ref, pred))) == 1
+    assert list(optimal_pair(ref, pred)) == [(0, 0), (1, 1)]
+    metrics = compare(ref, pred)
+    assert metrics['note_f1'] == 1
+    assert metrics['legacy_note_f1'] == .5
+    assert metrics['matching_algorithm'] == 'optimal-onset-v2'
+
+
+def test_optimal_pair_prefers_smallest_total_error():
+    ref = [note(start=.10), note(start=.20)]
+    pred = [note(start=.08), note(start=.101), note(start=.21)]
+    assert list(optimal_pair(ref, pred)) == [(0, 1), (1, 2)]
+
+
+def test_optimal_matches_brute_force_on_small_random_fixtures():
+    from itertools import combinations
+    import random
+    rng = random.Random(72)
+    for _ in range(120):
+        ref = [note(start=rng.randrange(12)*.01) for _ in range(rng.randrange(1, 6))]
+        pred = [note(start=rng.randrange(12)*.01) for _ in range(rng.randrange(1, 6))]
+        a = sorted(range(len(ref)), key=lambda i:(ref[i]['start'],i))
+        b = sorted(range(len(pred)), key=lambda j:(pred[j]['start'],j))
+        best = (0, 0.)
+        for count in range(1, min(len(a),len(b))+1):
+            for ai in combinations(a,count):
+                for bj in combinations(b,count):
+                    errors = [abs(ref[i]['start']-pred[j]['start']) for i,j in zip(ai,bj)]
+                    if all(e <= .05000000001 for e in errors):
+                        best = max(best,(count,-sum(errors)))
+        got = list(optimal_pair(ref,pred, .05000000001))
+        assert len(got) == best[0]
+        assert -sum(abs(ref[i]['start']-pred[j]['start']) for i,j in got) == pytest.approx(best[1])

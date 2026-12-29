@@ -59,6 +59,7 @@ def align(notes, anchors):
 
 
 def pair(reference, predicted, tolerance=.05):
+    """Historical nearest-first pairing, kept for reproducible old experiments."""
     by_pitch = defaultdict(list)
     for j,n in enumerate(predicted):
         by_pitch[n['pitch']].append((n['start'],j))
@@ -75,16 +76,81 @@ def pair(reference, predicted, tolerance=.05):
             left.add(i);right.add(j);yield i,j
 
 
+def optimal_pair(reference, predicted, tolerance=.05):
+    """Maximum-cardinality same-pitch matching, then minimum timing error.
+
+    Sorting each pitch makes an optimal non-crossing assignment possible.
+    A Fenwick prefix maximum over predicted indices considers only feasible
+    edges; memory and runtime depend on local attack density, not song squared.
+    """
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("Invalid matching tolerance")
+    left, right = defaultdict(list), defaultdict(list)
+    for i, note in enumerate(reference):
+        left[note["pitch"]].append((float(note["start"]), i))
+    for j, note in enumerate(predicted):
+        right[note["pitch"]].append((float(note["start"]), j))
+    for pitch, refs in left.items():
+        preds = sorted(right[pitch])
+        if not preds:
+            continue
+        # A state is (match count, negative total absolute error, edge index).
+        # Deterministic indexing resolves exact ties without using fingering.
+        empty = (0, 0., -1)
+        tree = [empty] * (len(preds) + 1)
+        edges = []
+
+        def prefix(k):
+            answer = empty
+            while k:
+                answer = max(answer, tree[k])
+                k -= k & -k
+            return answer
+
+        def update(k, state):
+            while k < len(tree):
+                tree[k] = max(tree[k], state)
+                k += k & -k
+
+        for t, i in sorted(refs):
+            lo = bisect_left(preds, (t - tolerance, -1))
+            hi = bisect_right(preds, (t + tolerance, len(predicted)))
+            pending = []
+            for k in range(lo, hi):
+                s, j = preds[k]
+                count, cost, parent = prefix(k)
+                edge = len(edges)
+                edges.append((i, j, parent))
+                pending.append((k + 1, (count + 1, cost - abs(s - t), edge)))
+            # A reference may contribute at most one edge to a path.
+            for k, state in pending:
+                update(k, state)
+        edge = prefix(len(preds))[2]
+        selected = []
+        while edge != -1:
+            i, j, edge = edges[edge]
+            selected.append((i, j))
+        yield from reversed(selected)
+
+
 def compare(expected, actual, tolerance=.05):
-    matches=list(pair(expected,actual,tolerance)); n=len(matches)
-    position = None
+    matches=list(optimal_pair(expected,actual,tolerance)); n=len(matches)
+    legacy_matches = list(pair(expected, actual, tolerance))
+    legacy = len(legacy_matches)
+    position = legacy_position = None
     if actual and all('string' in v and 'fret' in v for v in actual):
         position=sum((actual[j]['string'],actual[j]['fret']) in expected[i]['positions'] for i,j in matches)
+        legacy_position=sum((actual[j]['string'],actual[j]['fret']) in expected[i]['positions'] for i,j in legacy_matches)
     return {'reference':len(expected),'predicted':len(actual),'true_positive':n,
             'false_positive':len(actual)-n,'false_negative':len(expected)-n,
             'precision':n/max(1,len(actual)),'recall':n/max(1,len(expected)),
-            'note_f1':2*n/max(1,len(expected)+len(actual)), 'positions_correct':position,
-            'tab_f1':2*position/max(1,len(expected)+len(actual)) if position is not None else None}
+            'note_f1':2*n/max(1,len(expected)+len(actual)),
+            'matching_algorithm':'optimal-onset-v2',
+            'legacy_note_f1':2*legacy/max(1,len(expected)+len(actual)),
+            'mean_onset_error_ms':1000*sum(abs(expected[i]['start']-actual[j]['start']) for i,j in matches)/n if n else None,
+            'positions_correct':position,
+            'tab_f1':2*position/max(1,len(expected)+len(actual)) if position is not None else None,
+            'legacy_tab_f1':2*legacy_position/max(1,len(expected)+len(actual)) if legacy_position is not None else None}
 
 
 def reference_scope(expected, actual, tracks, *, selected_tracks=False):
