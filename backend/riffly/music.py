@@ -63,6 +63,7 @@ class Score(BaseModel):
     unplaced_notes: int = Field(default=0, ge=0)
     unplaced_techniques: int = Field(default=0, ge=0)
     out_of_range_notes: int | None = Field(default=None, ge=0)
+    low_register_pitch: int | None = Field(default=None, ge=24, le=76)
 
 
 class Detection(EventTiming):

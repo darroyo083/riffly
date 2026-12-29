@@ -69,6 +69,13 @@ def test_submit_process_edit_range_and_restart(tmp_path):
         assert client.patch(f"/api/jobs/{job_id}/score", json=rejected).status_code == 422
     with TestClient(app) as restarted:
         persisted = restarted.get(f"/api/jobs/{job_id}").json()
+        import sqlite3
+        import json
+        with sqlite3.connect(tmp_path / "jobs.sqlite3") as db:
+            [(rev, before, after)] = db.execute("SELECT revision, before_score, after_score FROM manual_references")
+            assert rev == 1
+            assert json.loads(before)["notes"] == job["score"]["notes"]
+            assert json.loads(after)["notes"] == persisted["score"]["notes"]
         assert persisted["revision"] == 1
         assert persisted["score"]["notes"][0]["fret"] == 3
         [history] = restarted.get("/api/jobs").json()
@@ -240,3 +247,79 @@ def test_regeneration_reuses_original_detections_or_edited_draft_without_a_provi
         assert client.get(url).json()["revision"] == 0
         client.patch(url + "/score", json=score | {"revision": 0}).raise_for_status()
         assert client.post(url + "/fingering", json=regen).status_code == 409
+
+
+def test_model_reporting():
+    from backend.riffly.ensemble import has_coverage
+    from backend.riffly.local_transcription import model_report
+    assert has_coverage(range(10), range(7))
+    assert not has_coverage(range(10), range(6))
+    assert model_report({}, "") == ("Dettato · local", "")
+    label, warning = model_report({"used_tabcnn": True, "coverage": [100, 69, False]}, "large")
+    assert "TabCNN" in label and "descartado" in label and "MuScriptor Large" in label
+    assert "69/100" in warning and "No se aplicó" in warning
+    label, warning = model_report({"coverage": [100, 70, True]}, "strict")
+    assert "sin cambios" in label and not warning
+
+
+def test_consensus_notice_and_manual_reference_lifecycle(tmp_path):
+    import json
+    import sqlite3
+
+    class Reported(FixtureTranscriber):
+        def transcribe(self, audio, track, duration):
+            return Transcription([Detection(start=.1, end=.4, pitch=55)], 120,
+                                 model_report="Dettato · YourMT3+ (descartado)",
+                                 coverage_warning="No se aplicó el consenso.")
+
+    app = create_app(tmp_path, RemoteProviders(Reported(), None))
+    with TestClient(app) as client, sqlite3.connect(tmp_path / "jobs.sqlite3") as db:
+        job_id = client.post("/api/jobs", files={"audio": ("sample.wav", fixture_audio())}).json()["id"]
+        job = finish(client, job_id)
+        assert "descartado" in job["transcribed_by"]
+        assert "No se aplicó el consenso." in job["warning"]
+        url = f"/api/jobs/{job_id}"
+        regenerated = job["score"] | {"notes": [job["score"]["notes"][0] | {"string": 3, "fret": 0}]}
+        assert client.patch(url + "/score", json=regenerated | {"revision": 0, "regenerated": regenerated}).is_success
+        assert not db.execute("SELECT * FROM manual_references").fetchall()
+        assert client.patch(url + "/score", json=regenerated | {"revision": 1, "notes": []}).is_success
+        [(before, after)] = db.execute("SELECT before_score, after_score FROM manual_references")
+        assert json.loads(before)["notes"] == regenerated["notes"]
+        assert json.loads(after)["notes"] == []
+        assert client.delete(url).is_success
+        assert not db.execute("SELECT * FROM manual_references").fetchall()
+
+
+def test_metal_profile_never_imports_external_audio(tmp_path):
+    app=create_app(tmp_path,RemoteProviders(FixtureTranscriber(),FixtureSeparator()))
+    with TestClient(app) as client:
+        denied=client.post('/api/youtube/jobs',json={'url':'https://youtu.be/AbCdEf_123-','profile':'metal'})
+        assert denied.status_code==422
+        assert 'archivo local' in denied.json()['detail']
+        unavailable=client.post('/api/jobs',data={'profile':'metal'},files={'audio':('fixture.wav',fixture_audio(),'audio/wav')})
+        assert unavailable.status_code==422
+
+def test_saved_low_register_diagnostic_is_read_only(tmp_path, monkeypatch):
+    import json, sqlite3
+    from backend.riffly import tuning
+    class GuitarSeparator(FixtureSeparator):
+        stems = ("guitar",)
+        def separate(self, audio, stem, destination, *, timeout=90):
+            shutil.copyfile(audio,destination)
+    app = create_app(tmp_path, RemoteProviders(FixtureTranscriber(), GuitarSeparator()))
+    with TestClient(app) as client:
+        j = client.post("/api/jobs",files={"audio":("riff.wav",fixture_audio(),"audio/wav")},
+                        data={"track":"guitar","separate":"true"}).json()
+        job=finish(client,j["id"]);assert job["status"]=="ready"
+        assert client.get(f"/api/jobs/{j['id']}/tuning-suggestions").json()=={"low_register_pitch":None}
+        score=job["score"];score["out_of_range_notes"]=10
+        with sqlite3.connect(tmp_path/"jobs.sqlite3") as db:
+            db.execute("UPDATE jobs SET score=? WHERE id=?",(json.dumps(score),j["id"]))
+        def diagnostic(events,audio,settings):
+            assert audio.name=="guitar.wav" and audio.is_file()
+            return 33
+        monkeypatch.setattr(tuning,"suspected_low_pitch",diagnostic)
+        assert client.get(f"/api/jobs/{j['id']}/tuning-suggestions").json()=={"low_register_pitch":33}
+        after=client.get(f"/api/jobs/{j['id']}").json()
+        assert after["revision"]==job["revision"]
+        assert after["score"]==score

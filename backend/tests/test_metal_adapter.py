@@ -61,4 +61,3 @@ def test_v2_bundle_validates_new_policy_and_falls_back_to_v1(tmp_path):
 def test_v2_model_report():
     label,warning=model_report({'metal_report':{'version':2,'added':4,'removed':2}},'')
     assert 'v2' in label and '4' in warning
-

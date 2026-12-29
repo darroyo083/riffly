@@ -38,6 +38,13 @@ class Jobs:
                     revision INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS manual_references (
+                    job_id TEXT NOT NULL, revision INTEGER NOT NULL, saved_at REAL NOT NULL,
+                    isolated_by TEXT, transcribed_by TEXT, before_score TEXT NOT NULL, after_score TEXT NOT NULL,
+                    PRIMARY KEY(job_id, revision)
+                )
+            """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
             if "warning" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN warning TEXT")
@@ -184,14 +191,23 @@ class Jobs:
 
     def finish_delete(self, job_id):
         with self.connection() as db:
-            db.execute("DELETE FROM jobs WHERE id=? AND status='deleting'", (job_id,))
+            if db.execute("DELETE FROM jobs WHERE id=? AND status='deleting'", (job_id,)).rowcount:
+                db.execute("DELETE FROM manual_references WHERE job_id=?", (job_id,))
 
-    def save(self, job_id, revision, score):
+    def save(self, job_id, revision, score, baseline=None):
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT score, isolated_by, transcribed_by FROM jobs WHERE id=?", (job_id,)).fetchone()
             updated = db.execute(
                 "UPDATE jobs SET score=?,bpm=?,revision=revision+1 WHERE id=? AND revision=? AND status='ready'",
                 (score.model_dump_json(), score.bpm, job_id, revision),
             )
             if updated.rowcount:
+                before = baseline.model_dump_json() if baseline is not None else row["score"]
+                after = score.model_dump_json()
+                if json.loads(before)["notes"] != json.loads(after)["notes"]:
+                    db.execute("INSERT INTO manual_references VALUES (?,?,?,?,?,?,?)",
+                               (job_id, revision + 1, time.time(), row["isolated_by"], row["transcribed_by"],
+                                before, after))
                 return self.serialize(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
             return None
