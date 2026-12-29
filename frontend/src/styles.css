@@ -176,3 +176,10 @@ footer a, .provider-help a { color: inherit; }
 .experiments { display: grid; gap: .55rem; margin: 0; padding: 1rem; border: 1px solid currentColor; border-radius: .75rem; min-width: 0; }
 .experiments legend { padding: 0 .4rem; font-weight: 650; }
 .experiments small { margin: -.25rem 0 .35rem 1.65rem; line-height: 1.45; opacity: .8; }
+
+.note-tools { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; padding:5px 0; font-size:.84rem; font-variant-numeric:tabular-nums }
+.note-tools .toolbar-button, .note-tools select, .note-tools .button { min-height:36px; height:auto; padding:6px 10px; font-size:inherit }
+.note-tools button:disabled { opacity:.45 }
+.note-tools button[aria-pressed=true] { box-shadow:inset 0 0 0 1px currentColor }
+.note-tools span { padding-inline:4px }
+@media (max-width:600px) { .note-tools { gap:3px; font-size:.8rem } .note-tools span { flex:auto } }

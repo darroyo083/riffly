@@ -1,7 +1,11 @@
 import { AlphaTabApi, NotationElement, PlayerMode, ScrollMode, TabRhythmMode, type model, type synth } from '@coderline/alphatab';
 import { useEffect, useRef, type CSSProperties, type RefObject } from 'react';
 
+import { sourceNotes } from './notation';
+import type { Note } from './model';
+
 interface Props {
+  onPick?: (note: Note) => void;
   score: model.Score;
   audio: RefObject<HTMLAudioElement | null>;
   workspace: RefObject<HTMLElement | null>;
@@ -11,7 +15,13 @@ interface Props {
   onError: (message: string) => void;
 }
 
-export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onError }: Props) {
+export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onError, onPick }: Props) {
+  const picker = useRef(onPick);
+  useEffect(() => {
+    picker.current = onPick;
+    const api = instance.current;
+    if (api) api.settings.player.enableSeekToClick = !onPick;
+  }, [onPick]);
   const mount = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const instance = useRef<AlphaTabApi | null>(null);
@@ -25,11 +35,11 @@ export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onEr
     const media = audio.current;
     if (!element || !media) return;
     const api = new AlphaTabApi(element, {
-      core: { fontDirectory: '/alphatab/font/', useWorkers: false },
+      core: { fontDirectory: '/alphatab/font/', useWorkers: false, includeNoteBounds: true },
       player: {
         playerMode: PlayerMode.EnabledExternalMedia,
         enableCursor: true,
-        enableSeekToClick: true,
+        enableSeekToClick: !picker.current,
         enablePlaybackRangeSelection: false,
         scrollMode: ScrollMode.Off,
       },
@@ -80,7 +90,14 @@ export function ScoreView({ score, audio, workspace, toolbar, zoom, follow, onEr
     };
     api.playerReady.on(connect);
     api.renderFinished.on(connect);
+    api.noteMouseUp.on(note => {
+      if (!picker.current || !note) return;
+      const source = sourceNotes.get(note);
+      if (source) picker.current(source);
+      else onError('No se pudo identificar la nota. Usa la lista del editor.');
+    });
     api.beatMouseUp.on(beat => {
+      if (picker.current) return;
       if (beat && media.paused) void media.play().catch(() => onError('No se pudo iniciar el audio.'));
     });
     api.playedBeatChanged.on(beat => {

@@ -8,10 +8,20 @@ import { Transport } from './Transport';
 import { Cover, describe } from './Library';
 import { soloPass } from './soloPass';
 
+import { positions, withoutNote } from './corrections';
+
+type Frame = { score: Draft; regenerated?: Draft };
 const pageSize = 25;
 
 export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (job: Job) => void }) {
-  const [combined, setDraft] = useState(job.score);
+  const [frame, setFrame] = useState<Frame>({score: job.score});
+  const combined = frame.score;
+  const [past, setPast] = useState<Frame[]>([]);
+  const [future, setFuture] = useState<Frame[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Note | null>(null);
+  const savedScore = useRef(job.score);
+  const dirty = savedScore.current !== combined;
   const [view, setView] = useState('combined');
   const [review, setReview] = useState<{ source: Draft; score: Draft } | null>(null);
   const [classic,setClassic] = useState<{ source: Draft; score: Draft } | null>(null);
@@ -24,7 +34,6 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
   const draft = preview ?? job.parts?.[Number(view)] ?? combined;
   const all = view === 'all' && job.parts;
   const readOnly = view !== 'combined';
-  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [notice, setNotice] = useState('');
@@ -59,6 +68,8 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
       finally { setRegenerating(false); }
     }
     setEdit(null);
+    setPicked(null);
+    setPicking(false);
     setView(next);
   };
   const hasTone = job.has_isolated && (combined.fingering ?? defaultFingering(job.track)).instrument === 'electric';
@@ -98,11 +109,57 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previous; };
   }, [expanded]);
-  const update = (score: Draft) => {
-    setDraft(score);
-    setDirty(true);
+  function restore(next: Frame) {
+    setFrame(next);
+    setPicked(null);
+    setEdit(null);
     setNotice('');
-  };
+    setError('');
+    setPage(p => Math.max(0, Math.min(p, Math.ceil(next.score.notes.length / pageSize) - 1)));
+  }
+  function update(score: Draft, regenerated = frame.regenerated) {
+    setPast([...past.slice(-49), frame]);
+    setFuture([]);
+    restore({score, regenerated});
+  }
+  function travel(redo: boolean) {
+    const stack = redo ? future : past;
+    if (!stack.length || busy || readOnly || edit) return;
+    (redo ? setFuture : setPast)(stack.slice(0, -1));
+    (redo ? setPast : setFuture)(items => [...items, frame]);
+    restore(stack[stack.length - 1]);
+  }
+  function remove(note: Note) {
+    update({...draft, notes: withoutNote(draft.notes, note)});
+  }
+  function move(string: number) {
+    if (!picked) return;
+    const target = alternatives.find(p => p.string === string);
+    if (!target) return;
+    const moved = {...picked, ...target};
+    const notes = draft.notes.map(n => n === picked ? moved : n)
+      .sort((a,b) => a.start - b.start || a.string - b.string);
+    update({...draft, notes});
+    setPicked(moved);
+  }
+  const alternatives = picked ? positions(combined.notes, picked,
+    (combined.fingering ?? defaultFingering(job.track)).tuning) : [];
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (busy || readOnly || edit || event.defaultPrevented ||
+        (event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]')) return;
+      const k = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && (k === 'z' || k === 'y')) {
+        event.preventDefault();
+        travel(event.shiftKey || k === 'y');
+      } else if (picked && k === 'delete' && !event.repeat) {
+        event.preventDefault();
+        remove(picked);
+      }
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
 
   const updateEditedNote = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -134,10 +191,13 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
       const saved = await request<Job>(`/jobs/${job.id}/score`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...draft, revision: job.revision }),
+        body: JSON.stringify({ ...draft, revision: job.revision, regenerated: frame.regenerated }),
       });
       onSave({ ...saved, parts: job.parts });
-      setDirty(false);
+      savedScore.current = combined;
+      setFrame({score: combined});
+      setPast(items => items.map(({score}) => ({score})));
+      setFuture(items => items.map(({score}) => ({score})));
       setNotice('Cambios guardados.');
     } catch (reason) { setError((reason as Error).message); }
     finally { setSaving(false); }
@@ -165,9 +225,9 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
       <Cover name={title}/><div><p className="eyebrow">{describe(title).artist || trackNames[job.track]}</p><h1>{describe(title).title}</h1>
         <p className="workspace-meta">{all ? all.reduce((n, part) => n + part.notes.length, 0) : draft.notes.length} notas · {timecode(Math.round(duration))} · {draft.bpm} BPM
           {job.elapsed !== null && <> · Procesada en {timecode(job.elapsed)}</>}</p>
-        {(job.isolated_by || job.transcribed_by) && <p className="workspace-meta engine-meta">
-          {[job.isolated_by, job.transcribed_by].filter(Boolean).join(' · ')}
-        </p>}</div>
+        <p className="workspace-meta engine-meta">
+          {[job.isolated_by, job.transcribed_by || 'Transcriptor sin registro'].filter(Boolean).join(' · ')}
+        </p></div>
       <div className="export-actions">
         <button className="button secondary" onClick={() => download('mid')} disabled={!parsed.score || (!all && !draft.notes.length)}><DownloadSimple /> MIDI</button>
         <button className="button primary" onClick={() => download('gp')} disabled={!parsed.score || (!all && !draft.notes.length)}><DownloadSimple /> Guitar Pro</button>
@@ -215,6 +275,8 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
             aria-controls="note-editor" aria-expanded={showEditor}>{showEditor ? 'Ocultar editor' : 'Mostrar editor'}</button>
           <details className="shortcut-help"><summary>Atajos</summary>
             <dl>
+              <div><dt><kbd>Supr</kbd></dt><dd>Eliminar nota seleccionada</dd></div>
+              <div><dt><kbd>Ctrl / ⌘ Z</kbd></dt><dd>Deshacer · con Mayús para rehacer</dd></div>
               <div><dt><kbd>Espacio</kbd></dt><dd>Reproducir o pausar</dd></div>
               <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Saltar 5 s</dd></div>
               <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Ajustar velocidad</dd></div>
@@ -224,6 +286,24 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
           </details>
         </div>
       </div>
+      {!readOnly && <div className="note-tools">
+        <button className="toolbar-button" disabled={busy || !!edit} aria-pressed={picking}
+          onClick={() => { audio.current?.pause(); setPicking(!picking); setPicked(null); }}>
+          {picking ? 'Salir de edición' : 'Editar en tab'}
+        </button>
+        {picking && (picked ? <>
+          <span aria-live="polite">{picked.start.toFixed(2)} s · C{picked.string} · T{picked.fret}</span>
+          <select aria-label="Mover sin cambiar la altura" disabled={busy || !!edit || !alternatives.length}
+            value="" onChange={event => move(Number(event.target.value))}>
+            <option value="" disabled>{alternatives.length ? 'Misma nota en…' : 'Sin otra posición libre'}</option>
+            {alternatives.map(p => <option key={p.string} value={p.string}>Cuerda {p.string} · traste {p.fret}</option>)}
+          </select>
+          <button className="toolbar-button" disabled={busy || !!edit} onClick={() => remove(picked)}>Eliminar nota</button>
+        </> : <span>Toca un traste para corregirlo</span>)}
+        <button className="toolbar-button" disabled={busy || !!edit || !past.length} onClick={() => travel(false)}>Deshacer</button>
+        <button className="toolbar-button" disabled={busy || !!edit || !future.length} onClick={() => travel(true)}>Rehacer</button>
+        {dirty && <button className="button primary" disabled={busy || !!edit} onClick={() => void save()}>Guardar cambios</button>}
+      </div>}
     </div>
     {job.warning && <p className="notice" role="status">{job.warning}</p>}
     {preview && <p className="notice" role="status">
@@ -244,13 +324,16 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
     {parsed.failed && <p className="notice error" role="alert">La notación no pudo construirse a partir del borrador.</p>}
     {!draft.notes.length && <p className="notice">No se detectaron notas para esta pista. Puedes añadirlas o probar otra configuración.</p>}
     {parsed.score && <ScoreView score={parsed.score} audio={audio} workspace={workspace} toolbar={toolbar}
-      zoom={zoom} follow={follow} onError={setError} />}
+      zoom={zoom} follow={follow} onError={setError}
+      onPick={picking && !readOnly ? note => {
+        if (!busy && !edit && combined.notes.includes(note)) { setPicked(note); setError(''); }
+      } : undefined} />}
     <section id="note-editor" hidden={readOnly || !showEditor} className="editor" aria-label="Edición de tablatura">
       <div className="editor-heading">
-        <div><h2>Editar tablatura</h2><p>Corrige el ritmo, la digitación y los bends del borrador.</p></div>
+        <div><h2>Editar tablatura</h2><p>Las correcciones guardadas se conservan como referencia local. No se usan para entrenar modelos.</p></div>
         <div className="editor-actions">
           <label className="compact">BPM <input type="number" aria-label="Tempo en BPM" min="40" max="240"
-            defaultValue={draft.bpm} onBlur={event => {
+            key={draft.bpm} disabled={busy} defaultValue={draft.bpm} onBlur={event => {
               const next = Number(event.currentTarget.value);
               if (Number.isInteger(next) && next >= 40 && next <= 240) update({ ...draft, bpm: next });
               else event.currentTarget.value = String(draft.bpm);
@@ -259,11 +342,11 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
             const start = Math.min(Math.max(0, duration - 0.1), audio.current?.currentTime ?? 0);
             setEdit({ index: -1, note: { start, end: Math.min(start + 0.25, duration), string: 1, fret: 0, bend: 0, confidence: 1 } });
           }}><Plus /> Añadir nota</button>
-          <button className="button primary" disabled={!dirty || busy} onClick={() => void save()}><FloppyDisk /> Guardar</button>
+          <button className="button primary" disabled={!dirty || busy || !!edit} onClick={() => void save()}><FloppyDisk /> Guardar</button>
         </div>
       </div>
       <FingeringPanel job={job} draft={draft} busy={busy} onBusy={setRegenerating} onResult={score => {
-        update(score);
+        update(score, score);
         setEdit(null);
         setPage(0);
         setError('');
@@ -318,10 +401,7 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
               <td>{note.techniques?.map(tech => techniqueNames[tech]).join(', ') || '—'}</td>
               <td><button className="text-button" disabled={busy} onClick={() => setEdit({ index, note })}>Editar</button>
                 <button className="icon-button" disabled={busy} aria-label={`Eliminar nota ${index + 1}`} onClick={() => {
-                  const notes = draft.notes.filter((_, position) => position !== index);
-                  update({ ...draft, notes });
-                  setPage(Math.min(page, Math.max(0, Math.ceil(notes.length / pageSize) - 1)));
-                  setEdit(null);
+                  remove(note);
                 }}><Trash size={16} /></button></td></tr>;
           })}</tbody></table>
         {draft.notes.length > pageSize && <nav className="pagination" aria-label="Páginas de notas">

@@ -41,7 +41,7 @@ test('real WAV → remote transcription → synced playback → persistent edit 
   await page.getByRole('button', { name: 'Editar', exact: true }).first().click();
   await page.getByLabel('Traste', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Aplicar nota' }).click();
-  await page.getByRole('button', { name: 'Guardar' }).click();
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   await expect(page.getByText('Cambios guardados.')).toBeVisible();
   const gpDownload = page.waitForEvent('download', { timeout: 10_000 });
   await page.getByRole('button', { name: 'Guitar Pro' }).click();
@@ -62,7 +62,7 @@ test('real WAV → remote transcription → synced playback → persistent edit 
   expect(midiBytes.readUInt16BE(8)).toBe(1);
 
   await page.reload();
-  await page.getByRole('button', { name: /riff.*Guitarra completa/ }).first().click();
+  await expect(page.getByRole('heading', { name: 'Editar tablatura' })).toBeVisible();
   await page.getByRole('button', { name: 'Editar', exact: true }).first().click();
   await expect(page.getByLabel('Traste', { exact: true })).toHaveValue('2');
   expect(errors).toEqual([]);

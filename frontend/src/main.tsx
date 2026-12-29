@@ -16,6 +16,8 @@ interface Capabilities {
   isolated_stems: ('guitar' | 'bass')[];
   local_models: IsolationModel[];
   precision_ready?: boolean;
+  metal_ready?: boolean;
+  metal_version?: number | null;
   muscriptor_sizes?: string[];
   local_transcriber?: string | null;
 }
@@ -27,7 +29,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const [track, setTrack] = useState<Track>('guitar');
   const [separate, setSeparate] = useState(false);
   const [precision, setPrecision] = useState(false);
-  const [review, setReview] = useState('');
+  const [metal, setMetal] = useState(false);
+  const [review, setReview] = useState('balanced');
   const [multi, setMulti] = useState(false);
   const [pickedModel, setPickedModel] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
@@ -41,8 +44,8 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const defaultModel = models[0]?.id ?? '';
   const isolation = pickedModel === '' || models.some(model => model.id === pickedModel) ? pickedModel ?? '' : defaultModel;
   const experimental = isolation && track !== 'bass' && capabilities?.local_transcriber;
-  const mode = !experimental ? 'stable' : precision ? (multi ? 'both' : 'precision') : multi ? 'multi' : 'stable';
-  const profile = experimental && precision && review ? mode + '-' + review : mode;
+  const mode = !experimental ? 'stable' : metal && source === 'file' && capabilities?.metal_ready ? 'metal' : precision ? (multi ? 'both' : 'precision') : multi ? 'multi' : 'stable';
+  const profile = experimental && mode !== "metal" && precision && review ? mode + '-' + review : mode;
   const remoteIsolation = !isolation && canSeparate && separate;
 
   useEffect(() => {
@@ -136,24 +139,31 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
         onChange={event => setSeparate(event.target.checked)} /> Aislar el instrumento de la mezcla</label>}
       {experimental && <fieldset className="experiments">
         <legend>Precisión local</legend>
+        {source === 'file' && capabilities?.metal_ready && <>
+          <label className="check"><input type="checkbox" checked={metal}
+            onChange={event => {setMetal(event.target.checked); if (event.target.checked) {setPrecision(false); setMulti(false);}}} />Metal adaptado - Experimental</label>
+          <small>{capabilities.metal_version === 2 ? 'Consenso de cinco versiones transpuestas del audio. Mayor coste de GPU; puede tardar varios minutos. Conserva la detección original.' : 'Combina Dettato con una cabeza de detección entrenada localmente. Puede añadir u omitir ataques; conserva la detección original. No sustituye al modo estable.'}</small>
+        </>}
         <label className="check"><input type="checkbox" checked={precision} disabled={!capabilities?.precision_ready}
-          onChange={event => setPrecision(event.target.checked)} />Máxima precisión · Experimental</label>
+          onChange={event => {setPrecision(event.target.checked); if (event.target.checked) setMetal(false);}} />Máxima precisión · Experimental</label>
         <small>{capabilities?.precision_ready ? 'Dettato + YourMT3+ + TabCNN. Puede tardar varios minutos y perder ataques rápidos.' : 'Faltan los modelos locales de YourMT3+ o TabCNN.'}</small>
         {precision && <label>Verificación de ataques
           <select value={review} onChange={event => setReview(event.target.value)}>
+            <option value="balanced">Refinado equilibrado (recomendado)</option>
             <option value="">Conservar todos los ataques</option>
             <option value="strict">Consenso estricto · sin modelo adicional</option>
             {capabilities?.muscriptor_sizes?.map(size =>
               <option key={size} value={size}>Consenso con MuScriptor {size === 'medium' ? 'Medium' : 'Large'} · GPU local</option>)}
           </select>
         </label>}
-        {precision && review && <small>Exige una segunda detección. Puede omitir notas reales. La mezcla original se puede recuperar al regenerar la digitación.</small>}
+        {precision && review === 'balanced' && <small>Contrasta los ataques breves entre los tres modelos y ajusta el inicio cuando dos coinciden. Puede omitir alguna nota real; conserva la detección original.</small>}
+        {precision && review && review !== 'balanced' && <small>Exige una segunda detección. Puede omitir notas reales. La mezcla original se puede recuperar al regenerar la digitación.</small>}
         <label className="check"><input type="checkbox" checked={multi}
-          onChange={event => setMulti(event.target.checked)} />Separación multipista de guitarras · Experimental</label>
+          onChange={event => {setMulti(event.target.checked); if (event.target.checked) setMetal(false);}} />Separación multipista de guitarras · Experimental</label>
         <small>Busca dos posiciones estéreo persistentes. Si son ambiguas, conserva la mezcla.</small>
       </fieldset>}
       {capabilities && isolation && capabilities.local_transcriber &&
-        <p className="provider-help">La pista se aislará y transcribirá en este equipo con {experimental && precision ? "Dettato, YourMT3+ y TabCNN" : capabilities.local_transcriber}{profile === "stable" ? " · Estable" : ""}.</p>}
+        <p className="provider-help">La pista se aislará y transcribirá en este equipo con {mode === "metal" ? ("Dettato + adaptador metal v" + (capabilities.metal_version ?? 1) + " + TabCNN") : experimental && precision ? "Dettato, YourMT3+ y TabCNN" : capabilities.local_transcriber}{profile === "stable" ? " · Estable" : ""}.</p>}
       {capabilities && !(isolation && capabilities.local_transcriber) && <p className="provider-help">{isolation ? 'La pista aislada' : 'El audio'} se enviará a {capabilities.transcriber}
         {remoteIsolation ? ` y a los separadores que hagan falta (${capabilities.separator}).` : '.'}
         {remoteIsolation && capabilities.original_transcriber &&
@@ -197,7 +207,7 @@ function App() {
   }, []);
 
   const receive = (job: Job) => {
-    if (location.hash === '#new') history.replaceState(null, '', location.pathname + location.search);
+    if (location.hash !== '#job=' + job.id) history.replaceState(null, '', location.pathname + location.search + '#job=' + job.id);
     setPage('library');
     setCurrent(job);
     setJobs(previous => [job, ...previous.filter(item => item.id !== job.id)].sort((a, b) => b.created - a.created));
@@ -208,15 +218,16 @@ function App() {
     if (!id || !running) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    const token = navigation.current;
     const poll = async () => {
       try {
         const job = await request<Job>(`/jobs/${id}`, { signal: controller.signal });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || token !== navigation.current) return;
         receive(job);
         setError('');
         if (job.status === 'ready' || job.status === 'failed') return;
       } catch {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || token !== navigation.current) return;
         setError('Se perdió la conexión. Volveremos a consultar el progreso.');
       }
       timer = window.setTimeout(() => void poll(), 900);
@@ -225,8 +236,9 @@ function App() {
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [id, running]);
 
-  const open = async (job: Job) => {
+  const open = async (job: Pick<Job, 'id'>) => {
     const token = ++navigation.current;
+    setCurrent(null);
     setLoading(true);
     setError('');
     try {
@@ -250,6 +262,29 @@ function App() {
     setCurrent(null);
     setError('');
   };
+
+  // Direct job links are local editor links, not remote imports. Refreshing
+  // preserves the open job; a stale/invalid link shows an ordinary error.
+  useEffect(() => {
+    const followLink = (initial = false) => {
+      const hash = location.hash;
+      if (hash.startsWith('#job=')) {
+        const id = hash.slice(5);
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+          void open({ id });
+        } else {
+          reset();
+          setError('El enlace de la transcripción no es válido.');
+        }
+      } else if (!initial) {
+        reset(hash === '#new' ? 'new' : 'library');
+      }
+    };
+    const onHashChange = () => followLink();
+    followLink(true);
+    window.addEventListener('hashchange', onHashChange);
+    return () => { window.removeEventListener('hashchange', onHashChange); navigation.current += 1; };
+  }, []);
 
   const retry = async (job: Job) => {
     const token = ++navigation.current;

@@ -40,7 +40,7 @@ function practiceGrid(value: number, rate: number, minimum: number, maximum: num
 }
 
 export function toAlphaTex(draft: Draft, track: Track, duration: number, resolution = notationResolution(draft),
-  mode: NotationMode = 'precise'): string {
+  mode: NotationMode = 'precise', sources?: Note[][]): string {
   const slotsPerBar = resolution;
   const rhythmicValues = Array.from({ length: Math.log2(resolution) + 1 }, (_, index) => resolution / 2 ** index);
   const slotsPerSecond = draft.bpm * resolution / 240;
@@ -109,6 +109,7 @@ export function toAlphaTex(draft: Draft, track: Track, duration: number, resolut
       });
       const token = notes.length === 0 ? 'r' : notes.length === 1 ? notes[0] : `(${notes.join(' ')})`;
       beats.push(`:${slotsPerBar / noteValue} ${token}${dotted ? ' {d}' : ''}`);
+      sources?.push([...active.values()]);
       attacks.clear();
       remaining -= size;
     }
@@ -123,10 +124,22 @@ export function toAlphaTex(draft: Draft, track: Track, duration: number, resolut
   return `\\tempo ${draft.bpm} \\track "${trackNames[track]}" \\staff {tabs} \\instrument ${instrument} \\tuning (${tuning}) . ${bars.join(' | ')}`;
 }
 
+// Keep identities through quantization, chords and tied continuations.
+export const sourceNotes = new WeakMap<model.Note, Note>();
+
 export function parseScore(draft: Draft, track: Track, duration: number, title: string, mode: NotationMode = 'precise') {
   const settings = new Settings();
   const resolution = mode === 'practice' ? 256 : notationResolution(draft);
-  const score = importer.ScoreLoader.loadAlphaTex(toAlphaTex(draft, track, duration, resolution, mode), settings);
+  const sources: Note[][] = [];
+  const score = importer.ScoreLoader.loadAlphaTex(toAlphaTex(draft, track, duration, resolution, mode, sources), settings);
+  const staff = score.tracks[0].staves[0];
+  const beats = staff.bars.flatMap(bar => bar.voices[0].beats);
+  if (beats.length === sources.length) beats.forEach((beat, i) => {
+    for (const note of beat.notes) {
+      const source = sources[i].find(n => n.string === staff.tuning.length + 1 - note.string);
+      if (source && (note.isTieDestination || source.fret === note.fret)) sourceNotes.set(note, source);
+    }
+  });
   score.title = title;
   return score;
 }
