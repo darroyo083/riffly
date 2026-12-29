@@ -53,9 +53,21 @@ def scale_window(tuning: tuple[int, ...], scale: frozenset[int], position: int) 
 
 @lru_cache(maxsize=2048)
 def conventional_grip(tuning: tuple[int, ...], notes: tuple[tuple[int, int], ...]) -> bool:
-    if len(notes) < 3 or len(tuning) != 6:
+    if len(tuning) != 6:
         return False
-    if tuple(high - low for high, low in zip(tuning, tuning[1:])) != (5, 4, 5, 5, 5):
+    intervals = tuple(high - low for high, low in zip(tuning, tuning[1:]))
+    if intervals == (5, 4, 5, 5, 7):
+        # Drop tunings put the root, fifth and octave on adjacent bass
+        # strings at the same fret. Prefer that physical grip over a needlessly
+        # wide inversion, without adding or changing any detected pitch.
+        if (tuple(sorted(string for string, _ in notes)) in ((5, 6), (4, 5, 6))
+                and len({fret for _, fret in notes}) == 1):
+            return True
+        # The upper five strings retain the same intervals as standard tuning.
+        if len(notes) >= 3 and all(string != 6 for string, _ in notes):
+            return conventional_grip(tuning[:-1] + (tuning[-1] + 2,), notes)
+        return False
+    if len(notes) < 3 or intervals != (5, 4, 5, 5, 5):
         return False
     # Compare partial or full voicings against transposable CAGED and common open/seventh grips.
     for shape in MAJOR_SHAPES + OTHER_SHAPES:

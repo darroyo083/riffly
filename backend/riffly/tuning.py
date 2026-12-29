@@ -1,4 +1,5 @@
 """Conservative tuning hypotheses from pedal figures and low-string partials."""
+from bisect import bisect_left
 from collections import defaultdict
 from pathlib import Path
 
@@ -99,9 +100,75 @@ def supported(audio, note: Detection) -> bool:
     return len(prominent) >= 3 and any(h % 2 for h in prominent) and any(h % 2 == 0 for h in prominent)
 
 
+def detect_drop_tuning(ordered: list[Detection], audio_path: Path, base: tuple[int, ...]) -> tuple[int, ...]:
+    """Consider a lowered sixth string only with repeated power-chord evidence.
+
+    Bass leakage and octave errors alone must not trigger a drop tuning. Seek
+    a root two semitones below the already inferred uniform tuning, accompanied
+    by both its fifth and octave at the attack, and confirm the root spectrum
+    at several separated attacks. This is a conservative heuristic, not a
+    calibrated instrument classifier.
+    """
+    low = base[-1] - 2
+    by_pitch: dict[int, list[float]] = defaultdict(list)
+    for note in ordered:
+        by_pitch[note.pitch].append(note.start)
+    for times in by_pitch.values():
+        times.sort()
+
+    def nearby(pitch, onset):
+        times = by_pitch[pitch]
+        i = bisect_left(times, onset - .06)
+        return i < len(times) and times[i] <= onset + .06
+
+    candidates = [note for note in ordered if note.pitch == low and note.end - note.start >= .07
+                  and nearby(low + 7, note.start) and nearby(low + 12, note.start)]
+    # Collapse near duplicates before counting independent attacks.
+    distinct = []
+    for note in candidates:
+        if not distinct or note.start - distinct[-1].start >= .08:
+            distinct.append(note)
+    if len(distinct) < 5:
+        return base
+    import soundfile as sf
+    try:
+        with sf.SoundFile(audio_path) as audio:
+            hits = [note for note in sample(distinct) if supported(audio, note)]
+    except (OSError, RuntimeError):
+        return base
+    if len(hits) >= 3 and hits[-1].start - hits[0].start >= 4:
+        return base[:-1] + (low,)
+    return base
+
+
+def tuning_name(tuning: tuple[int, ...]) -> str:
+    names = {tuple(p - down for p in tuning_for("guitar")): name
+             for down, name in enumerate(("Estándar", "Mi bemol", "Re estándar", "Do# estándar", "Do estándar", "Si estándar"))}
+    for down, name in enumerate(("Drop D", "Drop C#", "Drop C", "Drop B", "Drop A#", "Drop A")):
+        uniform = tuple(p - down for p in tuning_for("guitar"))
+        names[uniform[:-1] + (uniform[-1] - 2,)] = name
+    return names.get(tuple(tuning), "Personalizada")
+
+
+def disambiguate_uniform(candidates):
+    """Resolve competing hypotheses only with much stronger low-string evidence.
+
+    Each candidate is (tuning, low attacks, supported sample, sample size,
+    supported open-sixth hints, distinct upper open strings). Do not infer a
+    tuning merely because a different grid has slightly more matches.
+    """
+    if len(candidates) != 2:
+        return None
+    strength = lambda c: c[1] * c[2] / max(1, c[3])
+    winner, runner = sorted(candidates, key=strength, reverse=True)
+    if (strength(winner) >= 20 and strength(winner) >= 3 * strength(runner)
+            and winner[4] >= 6 and winner[4] >= 2 * runner[4] and winner[5] >= 3):
+        return winner[0]
+    return None
+
 def estimate_tuning(events: list[Detection], audio_path: Path, settings: FingeringSettings,
                     grid_vote: int = 0) -> FingeringSettings:
-    """Only estimate uniform down-tunings for a fresh, standard guitar draft."""
+    """Estimate uniform and well-supported drop tunings for a fresh guitar draft."""
     standard = tuning_for("guitar")
     if settings.tuning != standard or settings.instrument == "bass":
         return settings
@@ -111,6 +178,7 @@ def estimate_tuning(events: list[Detection], audio_path: Path, settings: Fingeri
     for i in sorted(pedals):
         counts[ordered[i].pitch].append(ordered[i])
     candidates = []
+    evidence = []
     for down in (1, 2):
         tuning = tuple(p - down for p in standard)
         low = [n for n in ordered if n.pitch == tuning[-1] and n.end-n.start >= .07]
@@ -132,6 +200,8 @@ def estimate_tuning(events: list[Detection], audio_path: Path, settings: Fingeri
                 if (grid and len(bass_hits) >= 2 and bass_hits[-1].start - bass_hits[0].start >= 1
                         and any(getattr(n, field) == (6, 0) for n in bass_hits)):
                     candidates.append(tuning)
+                    evidence.append((tuning, len(low), len(bass_hits), len(sample(low)),
+                                     sum(getattr(n, field) == (6, 0) for n in bass_hits), len(open_strings)))
                     continue
                 if not pedal or len(bass_hits) < 3 or bass_hits[-1].start - bass_hits[0].start < 2:
                     continue
@@ -140,12 +210,71 @@ def estimate_tuning(events: list[Detection], audio_path: Path, settings: Fingeri
             return settings
         if support >= 3 and len(upper) > sum(len(counts[p]) for p in standard[:-1]):
             candidates.append(tuning)
+            evidence.append((tuning, len(low), len(bass_hits), len(sample(low)),
+                             sum(getattr(n, field) == (6, 0) for n in bass_hits), len(open_strings)))
     if not candidates and grid_vote in (1, 2):
         candidates.append(tuple(p - grid_vote for p in standard))
-    if len(candidates) != 1:
-        return settings
-    return settings.model_copy(update={"tuning": candidates[0]})
+    if len(candidates) > 1:
+        preferred = disambiguate_uniform(evidence)
+        if preferred is None:
+            return settings
+        candidates = [preferred]
+    base = candidates[0] if candidates else standard
+    tuning = detect_drop_tuning(ordered, audio_path, base)
+    return settings.model_copy(update={"tuning": tuning})
 
+
+
+def suspected_low_pitch(events: list[Detection], audio_path: Path, settings: FingeringSettings) -> int | None:
+    """Flag persistent pitches below the chosen guitar range, without guessing a tuning.
+
+    Strong spectral evidence can still be bass leakage; never automatically
+    change pitches or assign a particular tuning from this warning alone.
+    """
+    if settings.instrument == "bass" or len(events) < 60:
+        return None
+    low = defaultdict(list)
+    for note in sorted(events, key=lambda n: n.start):
+        if 28 <= note.pitch < min(settings.tuning) and note.end - note.start >= .07:
+            low[note.pitch].append(note)
+    # Dense two-guitar mixtures can contain thousands of events. A genuinely
+    # recurring low string may be diluted below the previous 5% threshold.
+    # The relaxed route requires repeated coincident fifths with confirmed
+    # spectra, not just a low pitch or a single bass-leakage attack.
+    normal = max(20, .05 * len(events))
+    dense = max(40, .025 * len(events))
+    candidates = [(pitch, notes) for pitch, notes in low.items()
+                  if (len(notes) >= normal or len(notes) >= dense)
+                  and notes[-1].start - notes[0].start >= 8]
+    if not candidates:
+        return None
+    times = defaultdict(list)
+    for note in sorted(events, key=lambda n: n.start):
+        times[note.pitch].append(note.start)
+
+    def fifth_at(note):
+        fifths = times[note.pitch + 7]
+        i = bisect_left(fifths, note.start - .06)
+        return i < len(fifths) and fifths[i] <= note.start + .06
+
+    import soundfile as sf
+    try:
+        with sf.SoundFile(audio_path) as audio:
+            for pitch, notes in sorted(candidates, key=lambda p: len(p[1]), reverse=True):
+                checks = sample(notes)
+                hits = [n for n in checks if supported(audio, n)]
+                if len(hits) < 12 or len(hits) < .5 * len(checks) or hits[-1].start - hits[0].start < 8:
+                    continue
+                if len(notes) >= normal:
+                    return pitch
+                chord_hits = [n for n in hits if fifth_at(n)]
+                if (len(hits) >= .55 * len(checks) and len(chord_hits) >= 12
+                        and len(chord_hits) >= .6 * len(hits)
+                        and chord_hits[-1].start - chord_hits[0].start >= 8):
+                    return pitch
+    except (OSError, RuntimeError):
+        pass
+    return None
 
 def sample(notes: list[Detection]):
     # Cover the whole recording, including the end, with bounded FFT work.
