@@ -36,3 +36,15 @@ def test_incompatible_reference_never_creates_output(tmp_path):
     with pytest.raises(ValueError,match='exceeds'):
         import_bundle(source,out,'example','test')
     assert not out.exists()
+
+
+def test_44100_resample_preserves_annotated_time(tmp_path):
+    pytest.importorskip("scipy.signal", exc_type=ImportError)
+    source=tmp_path/'source';fixture(source)
+    for i in (1,2):
+        x,sr=sf.read(source/f'guitar{i}.wav',dtype='float32')
+        sf.write(source/f'guitar{i}.wav',np.repeat(x,2),44100)
+    out=tmp_path/'intake';row=import_bundle(source,out,'resampled','test')
+    info=sf.info(out/row['path']/'guitar1.wav')
+    assert info.samplerate==22050 and abs(info.duration-2.)<.001
+    assert row['note_counts']==[1,1]

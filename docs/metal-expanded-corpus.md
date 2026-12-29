@@ -96,3 +96,70 @@ y grupos que intenten cruzar particiones, y guarda el paquete listo para
 incorporarlo a un siguiente entrenamiento explícito. No modifica los WAV/MIDI
 originales. La alineación y cobertura musical de los MIDI siguen dependiendo
 del material proporcionado, no se certifican por inferencia.
+
+## Primer entrenamiento y evaluación
+
+Se capturaron 172 entradas de entrenamiento nuevas (160 filtraciones
+simuladas y 12 pistas aisladas reales), con 34.349 candidatos y 14.402
+coincidencias de candidato con la referencia. Con replay de los datos
+anteriores, el entrenamiento y la validación utilizaron 97.492 y 27.702
+candidatos respectivamente. Se reservó además un segundo artista de desarrollo
+para validar las grabaciones comerciales; no se entrenó con los artistas de
+prueba. La mejor política de validación fue todavía inferior a los perfiles
+existentes, por lo que este candidato no se publicó.
+
+| Grupo de prueba, F1 macro (%) | Estable | Metal estándar | Metal robusto | Verificador previo | Verificador ampliado |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mezcla con filtración ligera | 81,54 | 82,84 | 84,39 | 84,00 | 83,62 |
+| Filtración moderada | 70,36 | 73,39 | 77,61 | 84,08 | 82,67 |
+| Filtración fuerte | 54,10 | 56,54 | 57,94 | 72,15 | 66,33 |
+| Salida del aislador real | 73,40 | 73,41 | 73,76 | 71,64 | 71,91 |
+| Grabaciones comerciales de diagnóstico | 61,85 | 62,20 | 61,82 | 60,65 | 60,80 |
+
+Un corpus más grande no garantiza mejor generalización si su diversidad de
+instrumentos no coincide con la de destino. La documentación identifica las
+acústicas procesadas explícitamente. Se mantiene la versión anterior hasta
+obtener una mejora consistente en la validación y en una prueba reservada.
+
+## Electricidad real, supervisión débil y decisión final
+
+Se añadieron 20 recortes de 12 segundos de dos pistas eléctricas físicamente
+separadas de una misma sesión local de entrenamiento, con acompañamiento
+alineado. No poseen MIDI de referencia; se excluyeron las tomas de duración
+recortada cuya alineación no podía verificarse. Las cabezas congeladas
+coincidieron en 1.560 candidatos positivos y 222 negativos suficientemente
+fiables; los otros candidatos se ignoraron. Son etiquetas débiles, no 1.782
+notas verificadas. Se limitó su peso a 8–15 % del objetivo de entrenamiento.
+La otra variante priorizó pares eléctricos sobre acústicos procesados con
+pesos fijados 3:1:0,35.
+
+| Grupo de prueba, F1 macro (%) | Verificador previo | Ampliado | Énfasis eléctrico | Supervisión débil (diagnóstico) |
+| --- | ---: | ---: | ---: | ---: |
+| Filtración ligera | 84,00 | 83,62 | 83,68 | 83,70 |
+| Filtración moderada | 84,08 | 82,67 | 83,38 | 82,89 |
+| Filtración fuerte | 72,15 | 66,33 | 68,84 | 64,42 |
+| Aislador real | 71,64 | 71,91 | 71,55 | 72,27 |
+| Grabaciones comerciales | 60,65 | 60,80 | 61,48 | 60,72 |
+| Diagnóstico adicional | 34,73 | 34,23 | 34,83 | 33,75 |
+
+En la categoría de dos guitarras eléctricas con salida del aislador real,
+Metal robusto conserva 61,18 % frente a 56,88 % del énfasis eléctrico y
+57,40 % del verificador previo. Los resultados son diagnósticos de un
+conjunto pequeño, y las nuevas políticas tampoco mejoran la validación
+global. La supervisión débil no cumplió el criterio de validación.
+No se instalan ni sustituyen estos modelos en el perfil activo.
+
+La mejora a preservar es el corpus auditado y la capacidad de incorporar
+nuevos pares reales completos. La limitación relevante sigue siendo que
+las 98 fuentes de entrenamiento incluyen solo diez grabaciones eléctricas
+originales; el resto son interpretaciones acústicas procesadas. Las dos pistas
+eléctricas adicionales proceden de una sola sesión sin referencia manual.
+Para ampliar la diversidad real hacen falta nuevos intérpretes/tomas
+eléctricos con anotaciones independientes de todas las guitarras, no más
+variantes de las mismas grabaciones.
+
+La supervisión débil utiliza `multitrack_weak_real_stems.py`,
+`multitrack_weak_real_capture.py` y `multitrack_weak_real_train.py`.
+La ponderación eléctrica utiliza `multitrack_electric_focus.py`.
+Todos se ejecutan solamente con archivos locales autorizados y mantienen
+sus artefactos generados fuera de Git.
