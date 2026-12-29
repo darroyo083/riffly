@@ -344,3 +344,18 @@ def test_verified_profile_is_local_only_and_requires_bundle(tmp_path):
         assert denied.status_code == 422 and 'archivo local' in denied.json()['detail']
         denied = client.post('/api/jobs', data={'profile': 'metal-verified'}, files={'audio': ('fixture.wav', fixture_audio(), 'audio/wav')})
         assert denied.status_code == 422
+
+
+def test_attack_review_is_read_only_and_respects_revision(tmp_path):
+    app = create_app(tmp_path, RemoteProviders(FixtureTranscriber(), FixtureSeparator()))
+    with TestClient(app) as c:
+        j=c.post("/api/jobs",files={"audio":("fixture.wav",fixture_audio(),"audio/wav")}).json()
+        original=finish(c,j["id"])
+        assert original["status"]=="ready"
+        draft=original["score"] | {"notes":[original["score"]["notes"][0] | {"fret":original["score"]["notes"][0]["fret"]+2}]}
+        res=c.post(f"/api/jobs/{j['id']}/attack-review",json={"revision":original["revision"],"draft":draft})
+        assert res.status_code==200,res.text
+        assert res.json()["added"]==1 and res.json()["omitted"]==1
+        after=c.get(f"/api/jobs/{j['id']}").json()
+        assert after["score"]==original["score"] and after["revision"]==original["revision"]
+        assert c.post(f"/api/jobs/{j['id']}/attack-review",json={"revision":original["revision"]+1}).status_code==409

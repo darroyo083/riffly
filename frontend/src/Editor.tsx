@@ -2,6 +2,7 @@ import { DownloadSimple, FloppyDisk, Plus, Trash } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { defaultFingering, links, request, techniqueNames, timecode, titleFor, trackNames, type Draft, type Job, type Note, type Technique } from './model';
 import { FingeringPanel } from './FingeringPanel';
+import { AttackReview } from './AttackReview';
 import { exportScore, parseParts, parseScore, type NotationMode } from './notation';
 import { ScoreView } from './ScoreView';
 import { Transport } from './Transport';
@@ -352,6 +353,7 @@ export function Editor({ job, onSave }: { job: Job & { score: Draft }; onSave: (
         setError('');
         setNotice('Digitación regenerada. Guarda los cambios para conservarla.');
       }} />
+      {job.has_detections && <AttackReview job={job} draft={draft} audio={audio} busy={busy || Boolean(edit)} />}
       {notice && <p className="notice" role="status">{notice}</p>}
       {edit && <form className="note-form" onSubmit={updateEditedNote}>
         {([

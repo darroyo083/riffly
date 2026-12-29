@@ -86,6 +86,11 @@ class Regenerate(BaseModel):
 
 
 
+class AttackComparison(BaseModel):
+    revision: int = Field(ge=0)
+    draft: Score | None = None
+
+
 class YouTubeLink(BaseModel):
 
     url: str = Field(max_length=2048)
@@ -961,6 +966,24 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             return {"low_register_pitch": None}
         pitch = suspected_low_pitch(DETECTIONS.validate_json(raw), stem, settings)
         return {"low_register_pitch": pitch}
+
+
+    @app.post("/api/jobs/{job_id}/attack-review")
+    def review_attacks(job_id: UUID, change: AttackComparison):
+        from .attack_diff import attack_changes
+        job = get_job(job_id)
+        if job["status"] != "ready" or change.revision != job["revision"]:
+            raise HTTPException(409, "La tablatura cambió o todavía se está procesando.")
+        raw = jobs.detections(str(job_id))
+        if raw is None:
+            raise HTTPException(409, "La detección original no está disponible.")
+        draft = change.draft or Score.model_validate(job["score"])
+        settings = validated_settings(job, draft)
+        original = [dict(pitch=n.pitch,start=n.start,end=n.end)
+                    for n in notes_for_job(DETECTIONS.validate_json(raw),job)]
+        current = [dict(pitch=settings.tuning[n.string-1]+n.fret,start=n.start,end=n.end)
+                   for n in draft.notes]
+        return attack_changes(original,current)
 
 
     @app.post("/api/jobs/{job_id}/fingering", response_model=Score)

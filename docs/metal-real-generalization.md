@@ -72,3 +72,16 @@ con los directorios de trabajo anteriores. Los artefactos quedan en .lab,
 fuera del repositorio. La prioridad siguiente es conseguir mayor diversidad
 de interpretaciones reales con referencias completas de todas las guitarras,
 no continuar ajustando las mismas canciones reservadas.
+
+## Revisión de diferencias en el editor
+
+El botón «Comparar con la detección original» muestra las notas añadidas,
+omitidas y desplazadas de 15 a 50 ms, sin guardar ni modificar la tablatura.
+La coincidencia es uno a uno por altura e inicio (±50 ms), no por cuerda y
+traste; el mismo sonido con distinta digitación no se marca como error.
+Se puede filtrar la lista y saltar al audio con un pequeño margen previo,
+incluidas las notas omitidas. El informe se invalida al editar el borrador
+o cambiar la revisión de servidor. Es una ayuda para revisar discrepancias,
+no una medida de verdad acústica: la afinación y otras ediciones también
+pueden producir diferencias. Las correcciones siguen siendo únicamente
+referencias locales y no se usan automáticamente para entrenar.
