@@ -65,3 +65,11 @@ F1 de notas 77,56 % (estable), 78,88 % (Metal v1), 80,70 % (profesor calibrado).
 El adaptador no mostró una mejora consistente en las grabaciones reales,
 por lo que permanece experimental. La separación opcional de dos posiciones
 pasó de 9 a 12 casos aceptados, sin aceptar cuatro mezclas centradas.
+
+## Robustez ante artefactos de aislamiento
+
+`multitrack_stress_teacher.py` genera dos degradaciones por mezcla existente,
+sin cambiar la referencia de guitarra. `multitrack_real_consistency.py`
+usa un manifiesto local privado de fuentes de entrenamiento y detecciones
+preexistentes con etiquetas parciales; no contiene identificadores concretos.
+Consulta [resultados y límites del perfil robusto](../../docs/metal-robust.md).
