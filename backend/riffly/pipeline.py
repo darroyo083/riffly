@@ -386,7 +386,7 @@ def transcribe(folder: Path, source: Path, job: dict, progress,
 
                 transcription_audio, job["track"], duration, tempo_audio=original,
 
-                **({"precision": True, "review": review} if precision else {"metal": "robust" if review == "robust" else True} if metal else {}),
+                **({"precision": True, "review": review} if precision else {"metal": review if review in ("robust", "verified") else True} if metal else {}),
 
                 progress=lambda fraction, detail: progress("detecting", detail=detail, fraction=fraction / 3 if multi else fraction),
 

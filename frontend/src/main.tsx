@@ -19,6 +19,7 @@ interface Capabilities {
   metal_ready?: boolean;
   metal_version?: number | null;
   metal_robust_ready?: boolean;
+  metal_verified_ready?: boolean;
   muscriptor_sizes?: string[];
   local_transcriber?: string | null;
 }
@@ -31,7 +32,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const [separate, setSeparate] = useState(false);
   const [precision, setPrecision] = useState(false);
   const [metal, setMetal] = useState(false);
-  const [metalVariant, setMetalVariant] = useState<"standard" | "robust">("standard");
+  const [metalVariant, setMetalVariant] = useState<"standard" | "robust" | "verified">("standard");
   const [review, setReview] = useState('balanced');
   const [multi, setMulti] = useState(false);
   const [pickedModel, setPickedModel] = useState<string | null>(null);
@@ -47,7 +48,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
   const isolation = pickedModel === '' || models.some(model => model.id === pickedModel) ? pickedModel ?? '' : defaultModel;
   const experimental = isolation && track !== 'bass' && capabilities?.local_transcriber;
   const mode = !experimental ? 'stable' : metal && source === 'file' && capabilities?.metal_ready ? 'metal' : precision ? (multi ? 'both' : 'precision') : multi ? 'multi' : 'stable';
-  const profile = mode === "metal" && metalVariant === "robust" && capabilities?.metal_robust_ready ? "metal-robust" : experimental && mode !== "metal" && precision && review ? mode + '-' + review : mode;
+  const profile = mode === "metal" && metalVariant === "verified" && capabilities?.metal_verified_ready ? "metal-verified" : mode === "metal" && metalVariant === "robust" && capabilities?.metal_robust_ready ? "metal-robust" : experimental && mode !== "metal" && precision && review ? mode + '-' + review : mode;
   const remoteIsolation = !isolation && canSeparate && separate;
 
   useEffect(() => {
@@ -145,11 +146,13 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
           <label className="check"><input type="checkbox" checked={metal}
             onChange={event => {setMetal(event.target.checked); if (event.target.checked) {setPrecision(false); setMulti(false);}}} />Metal adaptado - Experimental</label>
           <small>{capabilities.metal_version === 2 ? 'Consenso de cinco versiones transpuestas del audio. Mayor coste de GPU; puede tardar varios minutos. Conserva la detección original.' : 'Combina Dettato con una cabeza de detección entrenada localmente. Puede añadir u omitir ataques; conserva la detección original. No sustituye al modo estable.'}</small>
-          {metal && capabilities?.metal_robust_ready && <label>Variante de Metal
-            <select value={metalVariant} onChange={event => setMetalVariant(event.target.value as "standard" | "robust")}>
+          {metal && (capabilities?.metal_robust_ready || capabilities?.metal_verified_ready) && <label>Variante de Metal
+            <select value={metalVariant} onChange={event => setMetalVariant(event.target.value as "standard" | "robust" | "verified")}>
               <option value="standard">Adaptador estándar</option>
-              <option value="robust">Robusto ante interferencias (experimental)</option>
+              {capabilities.metal_robust_ready && <option value="robust">Robusto ante interferencias (experimental)</option>}
+              {capabilities.metal_verified_ready && <option value="verified">Verificador de ataques (experimental)</option>}
             </select>
+            {metalVariant === "verified" && <small>Mejor resultado en interferencias simuladas fuertes; no ha mejorado de forma general las canciones reales. Conserva la detección original.</small>}
             {metalVariant === "robust" && <small>Mejor resultado en mezclas de prueba con filtraciones simuladas. No se ha demostrado una mejora general en canciones reales. Conserva la detección original.</small>}
           </label>}
         </>}
@@ -172,7 +175,7 @@ function Upload({ onJob }: { onJob: (job: Job) => void }) {
         <small>Busca dos posiciones estéreo persistentes. Si son ambiguas, conserva la mezcla.</small>
       </fieldset>}
       {capabilities && isolation && capabilities.local_transcriber &&
-        <p className="provider-help">La pista se aislará y transcribirá en este equipo con {mode === "metal" ? (profile === "metal-robust" ? "Dettato + adaptador metal robusto + TabCNN" : "Dettato + adaptador metal v" + (capabilities.metal_version ?? 1) + " + TabCNN") : experimental && precision ? "Dettato, YourMT3+ y TabCNN" : capabilities.local_transcriber}{profile === "stable" ? " · Estable" : ""}.</p>}
+        <p className="provider-help">La pista se aislará y transcribirá en este equipo con {mode === "metal" ? (profile === "metal-verified" ? "Dettato + verificador de ataques + TabCNN" : profile === "metal-robust" ? "Dettato + adaptador metal robusto + TabCNN" : "Dettato + adaptador metal v" + (capabilities.metal_version ?? 1) + " + TabCNN") : experimental && precision ? "Dettato, YourMT3+ y TabCNN" : capabilities.local_transcriber}{profile === "stable" ? " · Estable" : ""}.</p>}
       {capabilities && !(isolation && capabilities.local_transcriber) && <p className="provider-help">{isolation ? 'La pista aislada' : 'El audio'} se enviará a {capabilities.transcriber}
         {remoteIsolation ? ` y a los separadores que hagan falta (${capabilities.separator}).` : '.'}
         {remoteIsolation && capabilities.original_transcriber &&

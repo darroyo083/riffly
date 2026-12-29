@@ -121,9 +121,9 @@ def merge_evidence(base, alternative, prob, prune=.25, add=.65):
     return sorted(result, key=lambda n: n['start']), {'removed': removed, 'added': len(result) - len(base) + removed}
 
 
-def decode(pred,duration,threshold,active):
+def decode(pred,duration,threshold,active,min_gap=.05):
     import numpy as np
-    onset,frame=pred;T=onset.shape[0];notes=[];gap=max(2,round(.05/STEP))
+    onset,frame=pred;T=onset.shape[0];notes=[];gap=max(2,round(min_gap/STEP))
     for j in range(HIGH-LOW+1):
         o=onset[:,j];f=frame[:,j]
         maxima=np.flatnonzero((o>=threshold)&(o>=np.r_[0,o[:-1]])&(o>=np.r_[o[1:],0]))
@@ -197,6 +197,9 @@ def infer(audio_path, weights, config):
 
 
 def main(audio,baseline_path,model_dir,variant="standard"):
+    if variant == "verified":
+        from .event_verifier import run
+        return run(audio, baseline_path, model_dir)
     found=bundle(model_dir,variant)
     if found is None:raise RuntimeError('Missing or invalid local adapter bundle')
     weights,config=found;path=Path(baseline_path);data=json.loads(path.read_text(encoding='utf-8'));base=data['notes']

@@ -94,7 +94,7 @@ class YouTubeLink(BaseModel):
 
 
 
-Profile = Literal["stable", "metal", "metal-robust", "precision", "multi", "both", "precision-balanced", "both-balanced",
+Profile = Literal["stable", "metal", "metal-robust", "metal-verified", "precision", "multi", "both", "precision-balanced", "both-balanced",
 
                   "precision-strict", "both-strict",
 
@@ -562,9 +562,9 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
 
         mode, _, review = profile.partition("-")
 
-        if profile in ("metal", "metal-robust"):
+        if profile in ("metal", "metal-robust", "metal-verified"):
 
-            ready = getattr(local_transcriber, "metal_robust_ready", False) if profile == "metal-robust" else local_transcriber.metal_ready
+            ready = getattr(local_transcriber, "metal_verified_ready", False) if profile == "metal-verified" else getattr(local_transcriber, "metal_robust_ready", False) if profile == "metal-robust" else local_transcriber.metal_ready
             if not ready:
 
                 raise HTTPException(422, "El adaptador metal local no está instalado o no es válido.")
@@ -640,6 +640,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
             "metal_ready": bool(local_transcriber and local_transcriber.metal_ready),
             "metal_version": getattr(local_transcriber, "metal_version", None),
             "metal_robust_ready": bool(local_transcriber and getattr(local_transcriber, "metal_robust_ready", False)),
+            "metal_verified_ready": bool(local_transcriber and getattr(local_transcriber, "metal_verified_ready", False)),
 
             "muscriptor_sizes": [size for size in local_muscriptor.SIZES
 
@@ -836,7 +837,7 @@ def create_app(root: Path | None = None, providers: RemoteProviders | None = Non
     @app.post("/api/youtube/jobs", status_code=202)
 
     def submit_youtube(link: YouTubeRequest):
-        if link.profile in ("metal", "metal-robust"):
+        if link.profile in ("metal", "metal-robust", "metal-verified"):
             raise HTTPException(422, "El perfil metal solo se admite con un archivo local aportado por el usuario.")
 
         check_profile(link.profile, link.track, link.isolation_model)
